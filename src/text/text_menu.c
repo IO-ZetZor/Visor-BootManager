@@ -204,11 +204,28 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
                     boot_entry_t *head = state->entries;
                     UINTN cnt = state->entry_count;
                     UINTN first = state->entry_count;
+                    /* The callback may free entries. Save only an opaque
+                     * address, and never dereference it after polling. */
+                    UINTN chosen = cursor < n ? (UINTN)entry_at(state, cursor) : 0;
+                    UINTN power = cursor >= n ? cursor - n : 3;
                     if (state->hotplug_poll(state->hotplug_ctx, &head, &cnt, &first)) {
                         state->entries = head;
                         state->entry_count = cnt;
                         n = cnt;
-                        if (state->selected >= n && n) state->selected = n - 1;
+                        total = n + 3;
+                        if (power < 3) {
+                            cursor = n + power;
+                        } else {
+                            UINTN i = 0;
+                            boot_entry_t *e = head;
+                            while (e && (UINTN)e != chosen) { e = e->next; i++; }
+                            if (e) cursor = i;
+                            else cursor = n ? (cursor < n ? cursor : n - 1) : 0;
+                        }
+                        if (cursor < n) state->selected = cursor;
+                        else if (state->selected >= n) state->selected = n ? n - 1 : 0;
+                        state->timeout_active = 0;
+                        last_remaining = -2;
                         ST->ConOut->ClearScreen(ST->ConOut);
                         need_redraw = 1;
                     }
