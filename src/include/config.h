@@ -12,6 +12,11 @@
 #define SCAN_MODE_DEEP  0
 #define SCAN_MODE_QUICK 1
 
+typedef enum {
+    BLS_SORT_KEY_LEXICAL_ASCENDING,
+    BLS_SORT_KEY_VERSION_DESCENDING,
+} bls_sort_key_order_t;
+
 typedef struct {
     INTN  timeout;
     int   timeout_set;      /* boot.conf stated timeout= */
@@ -26,6 +31,7 @@ typedef struct {
     int   center_info;
     UINTN box_radius;
     int   remember_last;
+    bls_sort_key_order_t bls_sort_key_order;
     int   selfheal;          /* master switch for the self-heal pass */
     int   selfheal_order;    /* NVSH_ORDER_OFF / ENSURE / FIRST */
     int   restore_fallback;  /* re-copy our binary to \EFI\BOOT\BOOTx64.EFI */

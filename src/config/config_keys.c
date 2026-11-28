@@ -236,6 +236,13 @@ void apply_global(config_t *config, CHAR16 *key, CHAR16 *value) {
                                  *value == 'y' || *value == 'Y');
     } else if (efi_strcmp(key, L"remember_last") == 0 || efi_strcmp(key, L"remember") == 0) {
         config->remember_last = (*value == '1' || *value == 't' || *value == 'y');
+    } else if (efi_strcmp(key, L"bls_sort_key") == 0) {
+        if (efi_strcmp(value, L"lexical-ascending") == 0)
+            config->bls_sort_key_order = BLS_SORT_KEY_LEXICAL_ASCENDING;
+        else if (efi_strcmp(value, L"version-descending") == 0)
+            config->bls_sort_key_order = BLS_SORT_KEY_VERSION_DESCENDING;
+        else
+            efi_log(L"WARN: invalid bls_sort_key (use lexical-ascending or version-descending)");
     } else if (efi_strcmp(key, L"selfheal") == 0) {
         config->selfheal = (*value == '1' || *value == 't' || *value == 'y');
     } else if (efi_strcmp(key, L"boot_order") == 0 || efi_strcmp(key, L"selfheal_order") == 0) {

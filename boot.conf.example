@@ -238,6 +238,9 @@ quiet=0
 #                              The default skips exhausted deployments when an
 #                              eligible one exists.
 #
+# Set version-descending to compare explicit sort-key values as versions, e.g.
+# manjaro-6.10 before manjaro-6.9. This only affects ordering within BLS groups.
+#bls_sort_key=lexical-ascending
 
 
 # --- Menu appearance and input ----------------------------------------------

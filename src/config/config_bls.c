@@ -161,7 +161,8 @@ static void bls_filename_id(CHAR16 *path, CHAR16 out[MAX_PATH]) {
     out[len] = 0;
 }
 
-static int bls_deploy_precedes(const bls_rec_t *a, const bls_rec_t *b) {
+static int bls_deploy_precedes(const bls_rec_t *a, const bls_rec_t *b,
+                               bls_sort_key_order_t key_order) {
     int oa = a->ot_idx, ob = b->ot_idx;
     if (oa >= 0 || ob >= 0) {
         /* OSTree uses index zero for its default deployment. */
@@ -174,7 +175,9 @@ static int bls_deploy_precedes(const bls_rec_t *a, const bls_rec_t *b) {
     int b_key = b->sort_key && *b->sort_key;
     if (a_key != b_key) return a_key;
     if (a_key) {
-        int c = efi_strcmp(a->sort_key, b->sort_key);
+        int c = key_order == BLS_SORT_KEY_VERSION_DESCENDING
+              ? bls_version_cmp(b->sort_key, a->sort_key)
+              : efi_strcmp(a->sort_key, b->sort_key);
         if (c != 0) return c < 0;
         c = efi_strcmp(a->machine ? a->machine : L"",
                        b->machine ? b->machine : L"");
@@ -333,7 +336,8 @@ int bls_detect(config_t *config, int quick) {
         for (int a = 1; a < n; a++) {
             int key = idx[a];
             int b = a - 1;
-            while (b >= 0 && bls_deploy_precedes(&recs[key], &recs[idx[b]])) {
+            while (b >= 0 && bls_deploy_precedes(&recs[key], &recs[idx[b]],
+                                                  config->bls_sort_key_order)) {
                 idx[b + 1] = idx[b]; b--;
             }
             idx[b + 1] = key;

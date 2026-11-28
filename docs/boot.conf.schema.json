@@ -1012,6 +1012,14 @@
       "$ref": "#/$defs/bool",
       "default": false
     },
+    "bls_sort_key": {
+      "x-feature": "bls",
+      "x-group": "boot",
+      "description": "Order explicit sort-key values within each BLS group. The default is ascending lexical order. version-descending compares the values as versions, so manjaro-6.10 precedes manjaro-6.9.",
+      "type": "string",
+      "enum": ["lexical-ascending", "version-descending"],
+      "default": "lexical-ascending"
+    },
     "restore_fallback": {
       "x-feature": "discover",
       "x-group": "boot",

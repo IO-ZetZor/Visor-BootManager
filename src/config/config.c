@@ -102,6 +102,7 @@ EFI_STATUS config_parse(config_t *config) {
     config->center_info = 0;
     config->box_radius = 0;
     config->remember_last = 0;
+    config->bls_sort_key_order = BLS_SORT_KEY_LEXICAL_ASCENDING;
     config->selfheal = 1;
     config->selfheal_order = NVSH_ORDER_ENSURE;
     config->restore_fallback = 1;
