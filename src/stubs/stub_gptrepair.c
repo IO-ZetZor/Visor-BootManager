@@ -4,12 +4,12 @@
 #include "gui_internal.h"
 #include "text_menu_internal.h"
 
-void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
-    (void)row; (void)rows; (void)cols; (void)media_id;
+void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 disk_index) {
+    (void)row; (void)rows; (void)cols; (void)disk_index;
 }
 
-int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
-    (void)row; (void)rows; (void)cols; (void)media_id;
+int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 disk_index) {
+    (void)row; (void)rows; (void)cols; (void)disk_index;
     return 0;
 }
 

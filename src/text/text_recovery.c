@@ -657,8 +657,8 @@ static int execute_recovery_command(gui_state_t *state, boot_entry_t **selected_
         } else if (text_eq_ci(arg, L"repair")) {
             CHAR16 *n = next_arg(&cursor);
             UINTN d = 0;
-            if (!parse_uint(n, &d)) {
-                out_line(row, rows, cols, VT_DIM, L"usage: gpt repair N  (N = media id from 'gpt')");
+            if (!parse_uint(n, &d) || d > 0xFFFFFFFFULL) {
+                out_line(row, rows, cols, VT_DIM, L"usage: gpt repair N  (N = disk index from 'gpt')");
             } else if (*row < rows - 12) {
                 gpt_cmd_repair(row, rows, cols, (UINT32)d);
             } else {
@@ -666,8 +666,8 @@ static int execute_recovery_command(gui_state_t *state, boot_entry_t **selected_
             }
         } else {
             UINTN d = 0;
-            if (!parse_uint(arg, &d)) {
-                out_line(row, rows, cols, VT_DIM, L"usage: gpt | gpt N | gpt repair N  (N = media id)");
+            if (!parse_uint(arg, &d) || d > 0xFFFFFFFFULL) {
+                out_line(row, rows, cols, VT_DIM, L"usage: gpt | gpt N | gpt repair N  (N = disk index)");
             } else if (*row < rows - 12) {
                 gpt_cmd_detail(row, rows, cols, (UINT32)d);
             } else {

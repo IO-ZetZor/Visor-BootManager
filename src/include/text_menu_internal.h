@@ -50,8 +50,8 @@ static inline void out_line(UINTN *row, UINTN rows, UINTN cols, UINTN attr, CHAR
     left_line((*row)++, cols, attr, text ? text : L"");
 }
 void gpt_cmd_scan(UINTN *row, UINTN rows, UINTN cols);
-void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id);
-int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id);
+void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 disk_index);
+int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 disk_index);
 void list_dir(UINTN *row, UINTN rows, UINTN cols, CHAR16 *path);
 int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial);
 

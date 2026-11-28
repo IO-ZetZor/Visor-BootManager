@@ -1,13 +1,13 @@
 /* text_gptcmd.c - gpt subcommands of the recovery shell (feature: gptrepair) */
 #include "text_menu_internal.h"
 
-static int gpt_cmd_open(UINT32 media_id, gpt_dev_t *dev) {
-    return gpt_disk_open_media_id(media_id, dev);
+static int gpt_cmd_open(UINT32 disk_index, gpt_dev_t *dev) {
+    return gpt_disk_open_index(disk_index, dev);
 }
 
 void gpt_cmd_scan(UINTN *row, UINTN rows, UINTN cols) {
     UINTN n = 0;
-    EFI_HANDLE *hs = gpt_disk_enum(&n);
+    EFI_HANDLE *hs = gpt_disk_scan(&n);
     if (!hs) {
         out_line(row, rows, cols, VT_DIM, L"gpt: no whole-disk block devices found");
         return;
@@ -16,35 +16,41 @@ void gpt_cmd_scan(UINTN *row, UINTN rows, UINTN cols) {
     CHAR16 line[220];
     for (UINTN i = 0; i < n; i++) {
         gpt_dev_t dev;
-        if (!gpt_disk_from_bio(&dev, hs[i])) continue;
+        if (!gpt_disk_open_index((UINT32)i, &dev)) continue;
         gpt_diag_t dg;
         ZeroMem(&dg, sizeof(dg));
         EFI_STATUS st = gpt_diagnose(&dev, 0, &dg);
         if (EFI_ERROR(st)) {
-            SPrint(line, sizeof(line), L"  media %d : diagnosis failed",
-                   (int)dev.media_id);
+            SPrint(line, sizeof(line), L"  disk %d : diagnosis failed",
+                   (int)i);
         } else {
             gpt_status_t ws = gpt_table_status(&dg.primary);
             gpt_status_t wb = gpt_table_status(&dg.backup);
             SPrint(line, sizeof(line),
-                   L"  media %d   %-34s  overall %s  (P:%s B:%s)",
-                   (int)dev.media_id,
+                   L"  disk %d   %-34s  overall %s  (P:%s B:%s)",
+                   (int)i,
                    gpt_class_text(dg.klass), gpt_status_text(dg.overall),
                    gpt_status_text(ws), gpt_status_text(wb));
         }
         out_line(row, rows, cols, VT_NORMAL, line);
+        EFI_DEVICE_PATH *dp = DevicePathFromHandle(hs[i]);
+        CHAR16 *path = dp ? DevicePathToStr(dp) : NULL;
+        if (path) {
+            out_line(row, rows, cols, VT_DIM, path);
+            FreePool(path);
+        }
         gpt_diag_free(&dg);
         gpt_disk_close(&dev);
     }
     efi_free_pool(hs);
     out_line(row, rows, cols, VT_DIM,
-             L"  'gpt <media>' shows detail; 'gpt repair <media>' rebuilds the primary GPT from the backup.");
+             L"  'gpt <disk>' shows detail; 'gpt repair <disk>' rebuilds the primary GPT from the backup.");
 }
 
-void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
+void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 disk_index) {
     gpt_dev_t dev;
-    if (!gpt_cmd_open(media_id, &dev)) {
-        out_line(row, rows, cols, VT_DIM, L"gpt: no disk with that media id (see 'gpt')");
+    if (!gpt_cmd_open(disk_index, &dev)) {
+        out_line(row, rows, cols, VT_DIM, L"gpt: disk index unavailable or changed (see 'gpt')");
         return;
     }
     gpt_diag_t dg;
@@ -56,8 +62,8 @@ void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
         return;
     }
 
-    SPrint(line, sizeof(line), L"disk media %d  %lld sectors @%d  read_only=%d removable=%d",
-           (int)media_id, (long long)dg.total_sectors,
+    SPrint(line, sizeof(line), L"disk %d  %lld sectors @%d  read_only=%d removable=%d",
+           (int)disk_index, (long long)dg.total_sectors,
            (int)dg.sector_size, dg.read_only, dg.removable);
     out_line(row, rows, cols, VT_TITLE, line);
     SPrint(line, sizeof(line), L"  MBR: %s%s", gpt_status_text(dg.mbr_status),
@@ -105,7 +111,7 @@ void gpt_cmd_detail(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
         if (*row >= rows - 2) break;
     }
     if (dg.klass == GPT_CLASS_PRIMARY_CORRUPT_BACKUP_VALID && !dg.read_only)
-        out_line(row, rows, cols, VT_NORMAL, L"  repair available: 'gpt repair <media>'");
+        out_line(row, rows, cols, VT_NORMAL, L"  repair available: 'gpt repair <disk>'");
     else if (dg.read_only)
         out_line(row, rows, cols, VT_DIM, L"  read-only media - no repair.");
     gpt_diag_free(&dg);
@@ -142,10 +148,10 @@ static int gpt_confirm_typed(UINTN rows, UINTN cols, const CHAR16 *question) {
     return text_eq_ci(rep, L"YES") || text_eq_ci(rep, L"Y");
 }
 
-int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
+int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 disk_index) {
     gpt_dev_t dev;
-    if (!gpt_cmd_open(media_id, &dev)) {
-        out_line(row, rows, cols, VT_DIM, L"gpt: no disk with that media id (see 'gpt')");
+    if (!gpt_cmd_open(disk_index, &dev)) {
+        out_line(row, rows, cols, VT_DIM, L"gpt: disk index unavailable or changed (see 'gpt')");
         return 0;
     }
     gpt_diag_t dg;
@@ -161,8 +167,8 @@ int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
         goto out;
     }
     if (dg.klass != GPT_CLASS_PRIMARY_CORRUPT_BACKUP_VALID) {
-        SPrint(line, sizeof(line), L"gpt: media %d is not in the recoverable state (%s)",
-               (int)media_id, gpt_class_text(dg.klass));
+        SPrint(line, sizeof(line), L"gpt: disk %d is not in the recoverable state (%s)",
+               (int)disk_index, gpt_class_text(dg.klass));
         out_line(row, rows, cols, VT_DIM, line);
         goto out;
     }
@@ -188,8 +194,8 @@ int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
            (long long)(plan.last_usable_lba - plan.first_usable_lba + 1));
     out_line(row, rows, cols, VT_NORMAL, line);
 
-    SPrint(line, sizeof(line), L"WARNING: this rewrites the primary GPT of disk media %d.",
-           (int)media_id);
+    SPrint(line, sizeof(line), L"WARNING: this rewrites the primary GPT of disk %d.",
+           (int)disk_index);
     out_line(row, rows, cols, VT_TITLE, line);
     out_line(row, rows, cols, VT_DIM,   L"         Back up important data first. The backup GPT is never written.");
     if (!gpt_confirm_typed(rows, cols, L"Rebuild primary GPT from the backup copy?")) {
@@ -199,8 +205,8 @@ int gpt_cmd_repair(UINTN *row, UINTN rows, UINTN cols, UINT32 media_id) {
 
     {
         CHAR16 logbuf[160];
-        SPrint(logbuf, sizeof(logbuf), L"gpt: repairing primary GPT on disk media %d",
-               (int)dev.media_id);
+        SPrint(logbuf, sizeof(logbuf), L"gpt: repairing primary GPT on disk %d",
+               (int)disk_index);
         efi_log(logbuf);
     }
     EFI_STATUS st = gpt_execute_plan(&dev, &plan, &res);
