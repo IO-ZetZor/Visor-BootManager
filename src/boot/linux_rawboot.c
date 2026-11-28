@@ -163,11 +163,14 @@ EFI_STATUS linux_raw_handover(boot_entry_t *entry, EFI_SYSTEM_TABLE *st,
     if (setup_sects > (UINTN)(~(UINTN)0) / 0x200 - 1)
         return EFI_INVALID_PARAMETER;
     UINTN startup_offset = (setup_sects + 1) * 0x200;
-    if (startup_offset > source_size ||
-        source.handover_offset < startup_offset ||
-        source.handover_offset >= source_size ||
-        source.handover_offset > source_size - 0x200)
+    if (startup_offset >= source_size ||
+        source_size - startup_offset <= 0x200 ||
+        source.handover_offset >= source_size - startup_offset - 0x200)
         return EFI_INVALID_PARAMETER;
+    /* handover_offset is relative to startup_32; startup_64 is 0x200
+     * bytes further into that protected-mode payload. image holds the
+     * complete file, including the setup sectors preceding the payload. */
+    UINTN entry_offset = startup_offset + source.handover_offset + 0x200;
 
     EFI_PHYSICAL_ADDRESS image_alloc = 0, image = 0;
     UINTN image_pages = 0;
@@ -252,7 +255,6 @@ EFI_STATUS linux_raw_handover(boot_entry_t *entry, EFI_SYSTEM_TABLE *st,
     efi_log_close();
     clear_entry_password(entry);
 
-    UINTN entry_offset = source.handover_offset + 0x200;
     linux_handover_t handover = (linux_handover_t)((UINT8 *)(UINTN)image +
                                                     entry_offset);
     status = handover(IH, st, (VOID *)(UINTN)bp_addr);
