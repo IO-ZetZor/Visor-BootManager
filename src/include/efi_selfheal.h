@@ -52,6 +52,8 @@ nvsh_report_t nvram_self_heal(nvsh_policy_t *policy);
 const CHAR16* nvsh_order_name(int mode);
 const CHAR16* nvsh_err_text(int err);
 
+int nvsh_boot_index(const CHAR16 *name, int len);
+
 UINTN nvsh_load_option_size(const CHAR16 *desc, UINTN path_len);
 int   nvsh_build_load_option(UINT8 *out, UINTN cap, UINT32 attributes,
                              const CHAR16 *desc, const UINT8 *path,
