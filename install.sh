@@ -576,16 +576,42 @@ check_esp() {
 }
 
 install_atomic() {
-    local src="$1" dst="$2" mode="${3:-0644}" tmp
+    local src="$1" dst="$2" mode="${3:-0644}" signed="${4:-0}" tmp
     tmp="$dst.new"
     if ! install -m "$mode" "$src" "$tmp" 2>/dev/null; then
         rm -f "$tmp" 2>/dev/null || true
         return 1
     fi
+    # Keep the active image untouched until signing and verification finish.
+    if [ "$signed" -eq 1 ]; then
+        if ! sbctl sign --output "$tmp" "$tmp" >/dev/null 2>&1 ||
+           ! sbctl --json verify "$tmp" 2>/dev/null | python3 -c '
+import json, os, sys
+try:
+    files = json.load(sys.stdin)
+    valid = (isinstance(files, list) and len(files) == 1
+             and isinstance(files[0], dict)
+             and isinstance(files[0].get("file_name"), str)
+             and os.path.abspath(files[0]["file_name"]) == os.path.abspath(sys.argv[1])
+             and type(files[0].get("is_signed")) is int
+             and files[0]["is_signed"] == 1)
+except (ValueError, TypeError):
+    valid = False
+sys.exit(0 if valid else 1)
+' "$tmp"; then
+            rm -f "$tmp" 2>/dev/null || true
+            return 1
+        fi
+    fi
     sync "$tmp" 2>/dev/null || sync 2>/dev/null || true
     if ! mv -f "$tmp" "$dst" 2>/dev/null; then
         rm -f "$tmp" 2>/dev/null || true
         return 1
+    fi
+    # Register the final path for future sbctl sign-all/update hooks. The
+    # image is already verified; never save the transient staging pathname.
+    if [ "$signed" -eq 1 ]; then
+        sbctl sign -s --output "$dst" "$dst" >/dev/null 2>&1 || return 1
     fi
     return 0
 }
@@ -1762,7 +1788,6 @@ install_efifs_driver() {
     driver="${name}_$(efifs_arch_suffix).efi"
     if [ "$DRY_RUN" -eq 1 ]; then
         would "download EfiFs driver $driver and install it to $DEST/drivers/"
-        DRIVER_DESTS+=("$DEST/drivers/$driver")
         return 0
     fi
     tmp="$(mktemp)"
@@ -1788,9 +1813,11 @@ install_efifs_driver() {
         warn "EFIFS_URL/EFIFS_VERSION overridden - checksum table does not apply."
     fi
     mkdir -p "$DEST/drivers"
-    install -m 0644 "$tmp" "$DEST/drivers/$driver"
+    if ! install_atomic "$tmp" "$DEST/drivers/$driver" 0644 "$DO_SIGN"; then
+        rm -f "$tmp"
+        die "Could not stage, sign, verify or install filesystem driver $driver"
+    fi
     rm -f "$tmp"
-    DRIVER_DESTS+=("$DEST/drivers/$driver")
     ok "Filesystem driver: $DEST/drivers/$driver"
 }
 
@@ -1933,6 +1960,18 @@ if [ ! -w "$ESP" ] && [ "$DRY_RUN" -eq 0 ]; then
     die "No write permission on $ESP. Re-run with sudo."
 fi
 
+SIGN_STATE="skipped"
+if [ "$DO_SIGN" -eq -1 ]; then
+    step "Secure Boot"
+    DO_SIGN="$(ask 'Sign Visor for Secure Boot with sbctl?')"
+elif [ "$DO_SIGN" -eq 1 ]; then
+    step "Secure Boot"
+fi
+if [ "$DO_SIGN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
+    command -v sbctl >/dev/null 2>&1 || die "sbctl is required for requested signing."
+    command -v python3 >/dev/null 2>&1 || die "python3 is required to validate sbctl verification results."
+fi
+
 step "Install"
 
 run_or_skip "create $DEST/{icons,backgrounds}" mkdir -p "$DEST/icons" "$DEST/backgrounds"
@@ -1954,10 +1993,13 @@ fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
     would "install $EFI_NAME to $DEST/$EFI_NAME"
+    [ "$DO_SIGN" -eq 0 ] || would "sign and verify the staged loader before replacement"
+    [ "$DO_SIGN" -eq 0 ] || SIGN_STATE="dry run"
 else
-    install_atomic "$EFI_NAME" "$DEST/$EFI_NAME" 0644 \
-        || die "Could not write $DEST/$EFI_NAME (out of space on the ESP?)"
+    install_atomic "$EFI_NAME" "$DEST/$EFI_NAME" 0644 "$DO_SIGN" \
+        || die "Could not stage, sign, verify or install $DEST/$EFI_NAME"
     ok "Loader: $DEST/$EFI_NAME"
+    [ "$DO_SIGN" -eq 0 ] || SIGN_STATE="signed"
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -2127,17 +2169,16 @@ if [ ! -e "$DEST/boot.log" ]; then
     fi
 fi
 
-DRIVER_DESTS=()
 if [ -n "$FS_DRIVER" ]; then
     step "Filesystem drivers"
     if [ "$DRY_RUN" -eq 1 ]; then
         would "install $FS_DRIVER to $DEST/drivers/$(basename "$FS_DRIVER")"
     else
         mkdir -p "$DEST/drivers"
-        install -m 0644 "$FS_DRIVER" "$DEST/drivers/$(basename "$FS_DRIVER")"
+        install_atomic "$FS_DRIVER" "$DEST/drivers/$(basename "$FS_DRIVER")" 0644 "$DO_SIGN" \
+            || die "Could not stage, sign, verify or install filesystem driver"
         ok "Filesystem driver: $DEST/drivers/$(basename "$FS_DRIVER")"
     fi
-    DRIVER_DESTS+=("$DEST/drivers/$(basename "$FS_DRIVER")")
 fi
 
 if [ "$DO_FS_DRIVERS" -ne 0 ] && [ -z "$FS_DRIVER" ]; then
@@ -2198,39 +2239,6 @@ if [ "$DO_BOOT_ENTRY" -eq 1 ]; then
     fi
 fi
 
-SIGN_STATE="skipped"
-if [ "$DO_SIGN" -eq -1 ]; then
-    step "Secure Boot"
-    DO_SIGN="$(ask 'Sign Visor for Secure Boot with sbctl?')"
-elif [ "$DO_SIGN" -eq 1 ]; then
-    step "Secure Boot"
-fi
-if [ "$DO_SIGN" -eq 1 ]; then
-    if [ "$DRY_RUN" -eq 1 ]; then
-        would "sbctl sign $DEST/$EFI_NAME"
-        for d in ${DRIVER_DESTS[@]+"${DRIVER_DESTS[@]}"}; do
-            would "sbctl sign $d"
-        done
-        SIGN_STATE="dry run"
-    elif ! command -v sbctl >/dev/null 2>&1; then
-        warn "sbctl not installed; skipping signing."
-    else
-        if sbctl sign -s "$DEST/$EFI_NAME" >/dev/null 2>&1; then
-            ok "Signed $EFI_NAME"
-            SIGN_STATE="signed"
-        else
-            warn "sbctl sign failed (are keys enrolled?)."
-            SIGN_STATE="failed"
-        fi
-        for d in ${DRIVER_DESTS[@]+"${DRIVER_DESTS[@]}"}; do
-            if sbctl sign -s "$d" >/dev/null 2>&1; then
-                ok "Signed $(basename "$d")"
-            else
-                warn "sbctl sign failed for $(basename "$d")."
-            fi
-        done
-    fi
-fi
 
 printf '\n'
 step "Summary"
