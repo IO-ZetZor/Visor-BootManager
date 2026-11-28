@@ -31,6 +31,7 @@ typedef struct {
     int   center_info;
     UINTN box_radius;
     int   remember_last;
+    int   remember_last_deployment;
     bls_sort_key_order_t bls_sort_key_order;
     int   selfheal;          /* master switch for the self-heal pass */
     int   selfheal_order;    /* NVSH_ORDER_OFF / ENSURE / FIRST */
@@ -177,5 +178,7 @@ int config_hotplug_poll(config_t *config, UINTN *first_new);
 void config_free(config_t *config);
 
 void bls_decrement(boot_entry_t *e);
+void bls_restore_deployment(config_t *config, UINTN loader_pick);
+void bls_remember_deployment(boot_entry_t *entry);
 
 #endif

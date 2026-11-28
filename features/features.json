@@ -322,7 +322,7 @@
       "summary": "Boot Loader Specification entry discovery",
       "group": "Entry discovery",
       "detail": "Reads /loader/entries/*.conf, the format systemd-boot and kernel-install write. Without it, distro kernel hooks stop producing menu entries.",
-      "keys": ["bls_sort_key"],
+      "keys": ["remember_last_deployment", "bls_sort_key"],
       "entrykeys": [],
       "hotkeys": [],
       "cli": [],

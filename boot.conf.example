@@ -110,6 +110,12 @@ autoboot=0
 # Remember the last-booted entry and preselect it next time (persisted in an NVRAM
 # variable). When on, this OVERRIDES default=. 0 = always honour default=. (alias: remember)
 #remember_last=0
+#
+# Remember the last explicitly selected BLS deployment across boots. Press V,
+# pick another kernel with Left/Right, then boot it to save that choice.
+# It becomes the default within that group. LoaderEntry overrides still win,
+# and a removed or exhausted deployment falls back to the normal default.
+#remember_last_deployment=0
 
 # --- Boot self-heal ---------------------------------------------------------
 # Windows and other OS updates may reorder the NVRAM boot list, remove the

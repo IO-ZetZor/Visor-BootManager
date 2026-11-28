@@ -200,6 +200,93 @@ static int bls_deploy_precedes(const bls_rec_t *a, const bls_rec_t *b,
     return efi_strcmp(a->conf ? a->conf : L"", b->conf ? b->conf : L"") < 0;
 }
 
+#define BLS_DEPLOYMENT_KEY_MAX (MAX_PATH + 96)
+
+/* Use the filesystem identity and the full BLS path. A file renamed by boot
+ * counting still describes the same deployment. */
+static int bls_deployment_key(boot_entry_t *entry, deployment_t *d,
+                              CHAR16 key[BLS_DEPLOYMENT_KEY_MAX]) {
+    if (!d->bls_path || !ends_with_ci(d->bls_path, L".conf")) return 0;
+    CHAR16 *device_path = NULL;
+    CHAR16 *volume = entry->uuid;
+    if (!volume && entry->hp_volume) {
+        EFI_DEVICE_PATH *dp = DevicePathFromHandle(entry->hp_volume);
+        if (dp) device_path = DevicePathToStr(dp);
+        volume = device_path;
+    }
+    int valid = 0;
+    if (volume && *volume && !efi_strchr(volume, L'|')) {
+        UINTN stem = bls_entry_stem_length(d->bls_path);
+        UINTN volume_len = efi_strlen16(volume);
+        if (volume_len < BLS_DEPLOYMENT_KEY_MAX - 3 &&
+            stem < BLS_DEPLOYMENT_KEY_MAX - volume_len - 3) {
+            key[0] = device_path ? L'd' : L'g';
+            key[1] = L'|';
+            CopyMem(key + 2, volume, volume_len * sizeof(CHAR16));
+            key[volume_len + 2] = L'|';
+            CopyMem(key + volume_len + 3, d->bls_path, stem * sizeof(CHAR16));
+            key[volume_len + 3 + stem] = 0;
+            valid = 1;
+        }
+    }
+    if (device_path) FreePool(device_path);
+    return valid;
+}
+
+void bls_restore_deployment(config_t *config, UINTN loader_pick) {
+    CHAR16 *saved = efi_get_var_str(L"VisorLastDeployment");
+    if (!saved) return;
+
+    boot_entry_t *match = NULL;
+    UINTN match_entry = 0, match_dep = 0, idx = 0;
+    CHAR16 key[BLS_DEPLOYMENT_KEY_MAX];
+    for (boot_entry_t *e = config->entries; e; e = e->next, idx++) {
+        for (UINTN i = 0; i < e->deploy_count; i++) {
+            deployment_t *d = &e->deployments[i];
+            if (!bls_deployment_key(e, d, key) || efi_strcmp(saved, key) != 0)
+                continue;
+            if (match) {
+                /* Cloned volumes or duplicate counter records are ambiguous. */
+                efi_free_pool(saved);
+                return;
+            }
+            match = e;
+            match_entry = idx;
+            match_dep = i;
+        }
+    }
+    efi_free_pool(saved);
+    if (!match || match_entry == loader_pick || match_dep == match->deploy_default)
+        return;
+
+    deployment_t *d = &match->deployments[match_dep];
+    if (d->tries_left == 0) return;
+    if (!d->cmdline && config->def_cmdline && entry_takes_default_cmdline(d->kernel, match->type)) {
+        d->cmdline = efi_strdup(config->def_cmdline);
+        if (!d->cmdline) return;
+    }
+    /* The original default may own a copy of the global cmdline. Keep it
+     * with that deployment when switching the entry's borrowed pointers. */
+    deployment_t *old = &match->deployments[match->deploy_default];
+    if (!old->cmdline) old->cmdline = match->cmdline;
+    match->deploy_default = match->deploy_sel = match_dep;
+    match->kernel_path = d->kernel;
+    match->initrd_path = d->initrd;
+    match->cmdline = d->cmdline;
+    efi_log(L"bls: restored remembered deployment");
+}
+
+void bls_remember_deployment(boot_entry_t *entry) {
+    if (!entry || entry->deploy_sel >= entry->deploy_count ||
+        entry->deploy_sel == entry->deploy_default)
+        return;
+    deployment_t *d = &entry->deployments[entry->deploy_sel];
+    CHAR16 key[BLS_DEPLOYMENT_KEY_MAX];
+    if (d->tries_left == 0 || !bls_deployment_key(entry, d, key)) return;
+
+    efi_set_var_str(L"VisorLastDeployment", key);
+}
+
 static CHAR16* base_title_dup(CHAR16 *t) {
     UINTN n = 0; while (t[n]) n++;
     UINTN cut = n;

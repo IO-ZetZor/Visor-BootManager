@@ -582,6 +582,8 @@ static CHAR16* text_prompt_password(CHAR16 *label) {
     } else {
         efi_log(L"main: loader_vars=0 in config - not exporting Loader* variables");
     }
+    if (config.remember_last_deployment)
+        bls_restore_deployment(&config, loader_pick);
 
     {
         extern const char visor_build_manifest[];
@@ -1148,6 +1150,11 @@ boot_selected:
     efi_log(L"main: boot log streaming to console is active");
     efi_log(selected->name);
     efi_log(L"main: final boot handoff sequence started");
+
+    if (config.remember_last_deployment && !autobooted && !retry_selected &&
+        !cmdline_overridden && !kernel_overridden && !initrd_overridden &&
+        !uuid_overridden && !hp_overridden)
+        bls_remember_deployment(selected);
 
     if (bls_decremented != selected) {
         bls_decrement(selected);

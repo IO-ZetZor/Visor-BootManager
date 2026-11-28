@@ -1012,6 +1012,13 @@
       "$ref": "#/$defs/bool",
       "default": false
     },
+    "remember_last_deployment": {
+      "x-feature": "bls",
+      "x-group": "boot",
+      "description": "Remember the last explicitly selected BLS deployment in NVRAM. Restore it as the default within its group while eligible, with LoaderEntry overrides taking precedence.",
+      "$ref": "#/$defs/bool",
+      "default": false
+    },
     "bls_sort_key": {
       "x-feature": "bls",
       "x-group": "boot",
