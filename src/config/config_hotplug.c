@@ -72,6 +72,15 @@ static int hp_volume_hosts_entry(config_t *config, EFI_HANDLE vol) {
     int hosts = 0;
     for (boot_entry_t *e = config->entries; e && !hosts; e = e->next) {
         if (!e->kernel_path || !e->kernel_path[0]) continue;
+        /* An unbound config entry represents the boot volume only. A path
+         * match on a newly attached filesystem cannot establish ownership. */
+        if (e->hp_volume) {
+            if (e->hp_volume != vol) continue;
+        } else if (e->uuid && e->uuid[0]) {
+            if (!efi_handle_matches_partition_uuid(vol, e->uuid)) continue;
+        } else if (vol != efi_boot_volume_handle()) {
+            continue;
+        }
         if (efi_file_exists_root(root, e->kernel_path)) {
             hosts = 1;
             break;
@@ -302,7 +311,7 @@ static int hp_scan_step(config_t *config, int *done) {
 
 static int hp_scan_begin(config_t *config, EFI_HANDLE vol) {
     for (boot_entry_t *e = config->entries; e; e = e->next)
-        if (e->hp_volume == vol ||
+        if (e->hp_volume ? e->hp_volume == vol :
             (e->uuid && e->uuid[0] &&
              efi_handle_matches_partition_uuid(vol, e->uuid)))
             return 0;
