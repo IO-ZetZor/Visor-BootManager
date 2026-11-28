@@ -107,8 +107,8 @@ autoboot=0
 # (alias: startup_text)
 #checkpoints=1
 
-# Remember the last-booted entry and preselect it next time (persisted in an NVRAM
-# variable). When on, this OVERRIDES default=. 0 = always honour default=. (alias: remember)
+# Remember the last-booted entry and preselect it next time. When on, this
+# overrides default=. 0 = always honour default=. (alias: remember)
 #remember_last=0
 #
 # Remember the last explicitly selected BLS deployment across boots. Press V,
@@ -116,6 +116,13 @@ autoboot=0
 # It becomes the default within that group. LoaderEntry overrides still win,
 # and a removed or exhausted deployment falls back to the normal default.
 #remember_last_deployment=0
+#
+# Storage for the last entry, last BLS deployment, and theme=cycle position:
+#   nvram  use Visor's private UEFI variables (default)
+#   file   store preferences in \EFI\visor\state.dat on Visor's boot volume
+# File mode uses that file exclusively and starts fresh when it is absent.
+# A read-only boot volume can use saved preferences but cannot update them.
+#state_storage=nvram
 
 # --- Boot self-heal ---------------------------------------------------------
 # Windows and other OS updates may reorder the NVRAM boot list, remove the
@@ -367,7 +374,7 @@ quiet=0
 # Boot entries always stay here in boot.conf - themes are UI-only.
 #   <name>   load \EFI\visor\themes\<name>.conf
 #   random   pick a random theme from \EFI\visor\themes\ on each boot
-#   cycle    advance to the next theme each boot (position saved in NVRAM)
+#   cycle    advance to the next theme each boot (see state_storage)
 #theme=nord
 
 # --- Colors -----------------------------------------------------------------

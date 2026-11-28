@@ -1008,14 +1008,14 @@
       "x-aliases": [
         "remember"
       ],
-      "description": "Preselect the last-booted entry next time, persisted in NVRAM. Overrides 'default'.",
+      "description": "Preselect the last-booted entry next time, persisted using state_storage. Overrides 'default'.",
       "$ref": "#/$defs/bool",
       "default": false
     },
     "remember_last_deployment": {
       "x-feature": "bls",
       "x-group": "boot",
-      "description": "Remember the last explicitly selected BLS deployment in NVRAM. Restore it as the default within its group while eligible, with LoaderEntry overrides taking precedence.",
+      "description": "Remember the last explicitly selected BLS deployment using state_storage. Restore it as the default within its group while eligible, with LoaderEntry overrides taking precedence.",
       "$ref": "#/$defs/bool",
       "default": false
     },
@@ -1026,6 +1026,14 @@
       "type": "string",
       "enum": ["lexical-ascending", "version-descending"],
       "default": "lexical-ascending"
+    },
+    "state_storage": {
+      "x-feature": "core",
+      "x-group": "boot",
+      "description": "Storage for the last boot entry, last BLS deployment, and theme cycle position. file uses \\EFI\\visor\\state.dat on Visor's boot volume. Each backend keeps its own saved values.",
+      "type": "string",
+      "enum": ["nvram", "file"],
+      "default": "nvram"
     },
     "restore_fallback": {
       "x-feature": "discover",
@@ -1165,7 +1173,7 @@
     "theme": {
       "x-feature": "gui",
       "x-group": "appearance",
-      "description": "Name of a .conf theme in \\EFI\\visor\\themes\\ whose UI keys override this file. Also accepts 'random' or 'cycle'.",
+      "description": "Name of a .conf theme in \\EFI\\visor\\themes\\ whose UI keys override this file. Also accepts 'random' or 'cycle'. The cycle position is saved using state_storage.",
       "type": "string"
     },
     "timeout": {

@@ -11,6 +11,6 @@ void bls_restore_deployment(config_t *config, UINTN loader_pick) {
     (void)config; (void)loader_pick;
 }
 
-void bls_remember_deployment(boot_entry_t *entry) {
-    (void)entry;
+void bls_remember_deployment(boot_entry_t *entry, visor_state_storage_t storage) {
+    (void)entry; (void)storage;
 }

@@ -103,6 +103,7 @@ EFI_STATUS config_parse(config_t *config) {
     config->box_radius = 0;
     config->remember_last = 0;
     config->remember_last_deployment = 0;
+    config->state_storage = VISOR_STATE_NVRAM;
     config->bls_sort_key_order = BLS_SORT_KEY_LEXICAL_ASCENDING;
     config->selfheal = 1;
     config->selfheal_order = NVSH_ORDER_ENSURE;
@@ -303,7 +304,7 @@ EFI_STATUS config_parse(config_t *config) {
         if (efi_strcmp(config->theme, L"random") == 0 ||
             efi_strcmp(config->theme, L"cycle") == 0) {
             int cycle = (efi_strcmp(config->theme, L"cycle") == 0);
-            CHAR16 *chosen = resolve_rotating_theme(cycle);
+            CHAR16 *chosen = resolve_rotating_theme(cycle, config->state_storage);
             efi_free_pool(config->theme);
             config->theme = chosen;
         }

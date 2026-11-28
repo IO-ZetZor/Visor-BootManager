@@ -234,7 +234,7 @@ static int bls_deployment_key(boot_entry_t *entry, deployment_t *d,
 }
 
 void bls_restore_deployment(config_t *config, UINTN loader_pick) {
-    CHAR16 *saved = efi_get_var_str(L"VisorLastDeployment");
+    CHAR16 *saved = visor_state_get_string(config->state_storage, VISOR_STATE_LAST_DEPLOYMENT);
     if (!saved) return;
 
     boot_entry_t *match = NULL;
@@ -276,7 +276,7 @@ void bls_restore_deployment(config_t *config, UINTN loader_pick) {
     efi_log(L"bls: restored remembered deployment");
 }
 
-void bls_remember_deployment(boot_entry_t *entry) {
+void bls_remember_deployment(boot_entry_t *entry, visor_state_storage_t storage) {
     if (!entry || entry->deploy_sel >= entry->deploy_count ||
         entry->deploy_sel == entry->deploy_default)
         return;
@@ -284,7 +284,8 @@ void bls_remember_deployment(boot_entry_t *entry) {
     CHAR16 key[BLS_DEPLOYMENT_KEY_MAX];
     if (d->tries_left == 0 || !bls_deployment_key(entry, d, key)) return;
 
-    efi_set_var_str(L"VisorLastDeployment", key);
+    if (EFI_ERROR(visor_state_set_string(storage, VISOR_STATE_LAST_DEPLOYMENT, key)))
+        efi_log(L"WARN: could not save BLS deployment");
 }
 
 static CHAR16* base_title_dup(CHAR16 *t) {

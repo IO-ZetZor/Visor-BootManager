@@ -57,12 +57,12 @@ CHAR16* efi_get_var_str(CHAR16 *name) {
     return buf;
 }
 
-void efi_set_var_str(CHAR16 *name, CHAR16 *val) {
-    if (!val) return;
+EFI_STATUS efi_set_var_str(CHAR16 *name, CHAR16 *val) {
+    if (!val) return EFI_INVALID_PARAMETER;
     UINTN len = 0;
     while (val[len]) len++;
-    RT->SetVariable(name, &visor_var_guid, VISOR_VAR_ATTRS,
-                    (len + 1) * sizeof(CHAR16), val);
+    return RT->SetVariable(name, &visor_var_guid, VISOR_VAR_ATTRS,
+                           (len + 1) * sizeof(CHAR16), val);
 }
 
 int efi_get_var_u32(CHAR16 *name, UINT32 *out) {
@@ -75,8 +75,8 @@ int efi_get_var_u32(CHAR16 *name, UINT32 *out) {
     return 1;
 }
 
-void efi_set_var_u32(CHAR16 *name, UINT32 val) {
-    RT->SetVariable(name, &visor_var_guid, VISOR_VAR_ATTRS, sizeof(val), &val);
+EFI_STATUS efi_set_var_u32(CHAR16 *name, UINT32 val) {
+    return RT->SetVariable(name, &visor_var_guid, VISOR_VAR_ATTRS, sizeof(val), &val);
 }
 
 void efi_unset_var(CHAR16 *name) {

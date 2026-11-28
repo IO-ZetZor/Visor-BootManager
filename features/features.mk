@@ -212,7 +212,7 @@ FEAT_rawboot_STUB     := stub_rawboot.c
 
 CORE_SRC := core/main.c \
             core/efi_helpers.c core/efi_load_option.c core/efi_var.c core/efi_path.c core/efi_file.c \
-            core/efi_fsdrv.c core/efi_log.c core/gpt_disk.c \
+            core/efi_fsdrv.c core/efi_log.c core/gpt_disk.c core/visor_state.c \
             config/config.c config/config_util.c config/config_entry.c \
             config/config_cmdline.c config/config_keys.c \
             boot/linux_boot.c boot/linux_initrd.c boot/linux_file.c \

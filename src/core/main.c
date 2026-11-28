@@ -247,7 +247,7 @@ static void main_apply_gui_config(gui_state_t *gui, config_t *config,
      * gui_init() zeroes selected, and an interrupted fastboot would otherwise
      * open on the configured default instead of the remembered entry. */
     if (config->remember_last && loader_pick == (UINTN)-1) {
-        CHAR16 *last = efi_get_var_str(L"VisorLastEntry");
+        CHAR16 *last = visor_state_get_string(config->state_storage, VISOR_STATE_LAST_ENTRY);
         if (last) {
             UINTN i = 0;
             for (boot_entry_t *e = gui->entries; e; e = e->next, i++) {
@@ -1154,15 +1154,16 @@ boot_selected:
     if (config.remember_last_deployment && !autobooted && !retry_selected &&
         !cmdline_overridden && !kernel_overridden && !initrd_overridden &&
         !uuid_overridden && !hp_overridden)
-        bls_remember_deployment(selected);
+        bls_remember_deployment(selected, config.state_storage);
 
     if (bls_decremented != selected) {
         bls_decrement(selected);
         bls_decremented = selected;
     }
 
-    if (config.remember_last)
-        efi_set_var_str(L"VisorLastEntry", selected->name);
+    if (config.remember_last &&
+        EFI_ERROR(visor_state_set_string(config.state_storage, VISOR_STATE_LAST_ENTRY, selected->name)))
+        efi_log(L"WARN: could not save the last boot entry");
 
     if (config.loader_vars)
         loader_mark_selected(selected);

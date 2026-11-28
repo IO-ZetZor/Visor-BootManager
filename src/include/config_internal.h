@@ -71,7 +71,7 @@ EFI_STATUS detect_entries(config_t *config);
 CHAR16* read_text_file(CHAR16 *path);
 void apply_global(config_t *config, CHAR16 *key, CHAR16 *value);
 void apply_theme(config_t *config, CHAR16 *name);
-CHAR16* resolve_rotating_theme(int cycle);
+CHAR16* resolve_rotating_theme(int cycle, visor_state_storage_t storage);
 void add_recovery_entries(config_t *config);
 CHAR16* find_sub(CHAR16 *hay, const CHAR16 *needle);
 int is_digits(CHAR16 *s);

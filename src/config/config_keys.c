@@ -238,6 +238,13 @@ void apply_global(config_t *config, CHAR16 *key, CHAR16 *value) {
         config->remember_last = (*value == '1' || *value == 't' || *value == 'y');
     } else if (efi_strcmp(key, L"remember_last_deployment") == 0) {
         config->remember_last_deployment = (*value == '1' || *value == 't' || *value == 'y');
+    } else if (efi_strcmp(key, L"state_storage") == 0) {
+        if (efi_strcmp(value, L"nvram") == 0)
+            config->state_storage = VISOR_STATE_NVRAM;
+        else if (efi_strcmp(value, L"file") == 0)
+            config->state_storage = VISOR_STATE_FILE;
+        else
+            efi_log(L"WARN: invalid state_storage (use nvram or file)");
     } else if (efi_strcmp(key, L"bls_sort_key") == 0) {
         if (efi_strcmp(value, L"lexical-ascending") == 0)
             config->bls_sort_key_order = BLS_SORT_KEY_LEXICAL_ASCENDING;
@@ -669,7 +676,7 @@ void apply_theme(config_t *config, CHAR16 *name) {
                 CHAR16 *key = trim(line);
                 strip_inline_comment(eq + 1);
                 CHAR16 *value = trim(eq + 1);
-                if (efi_strcmp(key, L"theme") != 0)
+                if (efi_strcmp(key, L"theme") != 0 && efi_strcmp(key, L"state_storage") != 0)
                     apply_global(config, key, value);
             }
         }
@@ -684,7 +691,7 @@ void apply_theme(config_t *config, CHAR16 *name) {
 
 #define MAX_THEMES 32
 
-CHAR16* resolve_rotating_theme(int cycle) {
+CHAR16* resolve_rotating_theme(int cycle, visor_state_storage_t storage) {
     EFI_FILE_PROTOCOL *root = efi_boot_volume_root();
     if (!root) return NULL;
     CHAR16 dir[MAX_PATH];
@@ -721,10 +728,9 @@ CHAR16* resolve_rotating_theme(int cycle) {
 
     UINT32 idx;
     if (cycle) {
-        UINT32 saved = 0;
-        efi_get_var_u32(L"VisorThemeIndex", &saved);
-        idx = saved % (UINT32)n;
-        efi_set_var_u32(L"VisorThemeIndex", (idx + 1) % (UINT32)n);
+        idx = visor_state_get_theme(storage) % (UINT32)n;
+        if (EFI_ERROR(visor_state_set_theme(storage, (idx + 1) % (UINT32)n)))
+            efi_log(L"WARN: could not save the next theme index");
     } else {
         idx = efi_rand() % (UINT32)n;
     }

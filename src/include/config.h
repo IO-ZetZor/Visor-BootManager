@@ -3,6 +3,7 @@
 
 #include <efi.h>
 #include "gui.h"
+#include "visor_state.h"
 
 #define MAX_CMDLINE 512
 #define MAX_PATH    256
@@ -32,6 +33,7 @@ typedef struct {
     UINTN box_radius;
     int   remember_last;
     int   remember_last_deployment;
+    visor_state_storage_t state_storage;
     bls_sort_key_order_t bls_sort_key_order;
     int   selfheal;          /* master switch for the self-heal pass */
     int   selfheal_order;    /* NVSH_ORDER_OFF / ENSURE / FIRST */
@@ -179,6 +181,6 @@ void config_free(config_t *config);
 
 void bls_decrement(boot_entry_t *e);
 void bls_restore_deployment(config_t *config, UINTN loader_pick);
-void bls_remember_deployment(boot_entry_t *entry);
+void bls_remember_deployment(boot_entry_t *entry, visor_state_storage_t storage);
 
 #endif
