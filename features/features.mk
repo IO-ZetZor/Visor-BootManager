@@ -235,7 +235,7 @@ PROFILE_standard := gui fade blur clock pointer editor accent \
 # hardened is about parser surface, not size: no gif/mp4/mjpeg decoders and
 # no file browser reading arbitrary ESP paths.  PNG stays - a graphical menu
 # without icons is not a menu.  It is a smaller target, not an airtight one.
-PROFILE_hardened := gui fade blur clock pointer editor \
+PROFILE_hardened := gui fade blur clock pointer \
                     discover bls luks verify crypto tpm \
                     recovery selfheal gptrepair loader_iface rawboot
 # everything except the two heavyweight non-visual extras - and not rbd, which
