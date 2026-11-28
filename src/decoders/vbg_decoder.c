@@ -340,6 +340,14 @@ anim_t* vbg_load(UINT8 *data, UINTN size) {
         st->plane[i] = comp + acc;
         acc += st->cw[i] * st->ch[i];
     }
+    for (int i = 1; i < st->ncomp; i++) {
+        st->sxmap[i] = efi_allocate_pool(st->tgt_w * sizeof(UINTN));
+        if (!st->sxmap[i]) goto fail;
+        for (UINTN x = 0; x < st->tgt_w; x++) {
+            UINTN sx = x * st->comp_h[i] / st->max_h;
+            st->sxmap[i][x] = sx < st->cw[i] ? sx : st->cw[i] - 1;
+        }
+    }
     jpeg_lock_geometry(st);
 
     if (!jpeg_frame(st, payload, fsize, a->canvas)) {
