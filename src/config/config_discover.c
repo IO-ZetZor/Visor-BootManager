@@ -190,7 +190,11 @@ int scan_vendor_loaders(config_t *config, EFI_FILE_PROTOCOL *root) {
         L"BOOT", L"Microsoft", L"visor", L"Linux", L"systemd",
         L"refind", L"tools", NULL
     };
+#if defined(__aarch64__)
+    static const CHAR16 *loaders[] = { L"shimaa64.efi", L"grubaa64.efi", NULL };
+#else
     static const CHAR16 *loaders[] = { L"shimx64.efi", L"grubx64.efi", NULL };
+#endif
 
     EFI_FILE_PROTOCOL *d = efi_open_dir(root, L"\\EFI");
     if (!d) return 0;
