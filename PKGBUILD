@@ -38,7 +38,8 @@ package() {
   esac
   install -Dm644 "$_efi" "$pkgdir/usr/lib/visor/$_efi"
 
-  install -Dm755 visor "$pkgdir/usr/bin/visor"
+  sed "s/^CLI_VERSION=\"@VISOR_CLI_VERSION@\"\$/CLI_VERSION=\"$pkgver\"/" visor > "$srcdir/visor-cli"
+  install -Dm755 "$srcdir/visor-cli" "$pkgdir/usr/bin/visor"
   install -Dm644 boot.conf.example "$pkgdir/usr/share/visor/boot.conf.example"
   install -Dm644 docs/boot.conf.schema.json "$pkgdir/usr/share/visor/boot.conf.schema.json"
 

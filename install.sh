@@ -575,6 +575,21 @@ check_esp() {
     fi
 }
 
+install_cli() {
+    local dst="$1" version tmp result=0
+    version="$(sed -n 's/^pkgver=//p' PKGBUILD 2>/dev/null | head -1 || true)"
+    case "$version" in
+        ""|*[!A-Za-z0-9._+-]*) version=Unknown ;;
+    esac
+    tmp="$(mktemp)" || return 1
+    if ! sed "s/^CLI_VERSION=\"@VISOR_CLI_VERSION@\"\$/CLI_VERSION=\"$version\"/" "$CLI_NAME" >"$tmp" ||
+       ! install -m 0755 "$tmp" "$dst" 2>/dev/null; then
+        result=1
+    fi
+    rm -f -- "$tmp"
+    return "$result"
+}
+
 install_atomic() {
     local src="$1" dst="$2" mode="${3:-0644}" signed="${4:-0}" tmp
     tmp="$dst.new"
@@ -2029,7 +2044,7 @@ if [ "$INSTALL_CLI" -eq 1 ] && [ -f "$CLI_NAME" ] && [ "$DRY_RUN" -eq 1 ]; then
     would "install host tools to $DATA_DIR/tools"
     CLI_INSTALLED="$CLI_DIR/$CLI_NAME"
 elif [ "$INSTALL_CLI" -eq 1 ] && [ -f "$CLI_NAME" ]; then
-    if mkdir -p "$CLI_DIR" 2>/dev/null && install -m 0755 "$CLI_NAME" "$CLI_DIR/$CLI_NAME" 2>/dev/null; then
+    if mkdir -p "$CLI_DIR" 2>/dev/null && install_cli "$CLI_DIR/$CLI_NAME"; then
         CLI_INSTALLED="$CLI_DIR/$CLI_NAME"
         ok "Command: $CLI_INSTALLED"
     else

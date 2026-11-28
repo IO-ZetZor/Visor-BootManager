@@ -2,6 +2,7 @@
 set -euo pipefail
 
 DEFAULT_REPO="https://github.com/IO-ZetZor/Visor-BootManager.git"
+CLI_VERSION="@VISOR_CLI_VERSION@"
 
 PKG_LIB_DIR="${VISOR_LIB_DIR:-/usr/lib/visor}"
 PKG_DATA_DIR="${VISOR_DATA_DIR:-/usr/share/visor}"
@@ -65,6 +66,7 @@ Commands:
   convert <video> [options]     Convert video to animated background (MJPEG or
                                 compact VBG via --vbg, 10–20× smaller)
   features [options]            Show the feature set compiled into a binary
+  version [options]             Show the CLI and installed EFI versions
   uninstall [options]           Remove installed Visor files
   status [options]              Show install/source status
   config validate [options]      Validate a config file
@@ -78,6 +80,10 @@ Commands:
   help                          Show this help
 
 Run install or update explicitly with sudo when the ESP requires it.
+
+Version options:
+  --esp PATH         ESP mount point (auto-detected if omitted)
+  --binary PATH      Inspect this EFI image instead of the ESP installation
 
 Update options:
   --esp PATH         ESP mount point to pass to install.sh
@@ -680,6 +686,7 @@ cmd_doctor() {
     dir="$(project_dir)"
     [ -z "$source_dir" ] && source_dir="$dir"
 
+    printf 'CLI version: %s\n' "$(cli_version)"
     printf 'Source: %s\n' "$source_dir"
     for c in git make objcopy objdump awk sed od; do
         if command -v "$c" >/dev/null 2>&1; then
@@ -833,6 +840,8 @@ EOF
         [ "$venc_count" -eq 0 ] && printf 'ok  encrypted artifacts: none found\n'
         [ "$old_venc" -eq 0 ] || ok=0
     fi
+
+    report_installed_efi_version "$esp" "$unreadable" || ok=0
 
     [ -z "$config_file" ] && [ -f ./boot.conf ] && config_file=./boot.conf
     [ -z "$config_file" ] && [ -f "$source_dir/boot.conf.example" ] && config_file="$source_dir/boot.conf.example"
@@ -1068,7 +1077,7 @@ visor_var_path() {
 manifest_blob() {
     local efi="${1:-}"
     [ -n "$efi" ] && [ -r "$efi" ] || return 0
-    grep -ao 'VISORFT1[^C]*VISORFTEND' "$efi" 2>/dev/null | head -1 || true
+    LC_ALL=C grep -ao 'VISORFT1[^[:cntrl:]]*VISORFTEND' -- "$efi" 2>/dev/null | head -1 || true
 }
 
 manifest_fields() {
@@ -1080,10 +1089,104 @@ b = sys.stdin.read()
 m = json.loads(b[b.index("{"): b.rindex("}") + 1])
 f = m.get("feat", []) or []
 o = m.get("opts", {}) or {}
+v = m.get("ver")
+if not isinstance(v, str) or not v:
+    v = "?"
 print("%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s" %
-      (m.get("profile", "?"), m.get("ver", "?"), m.get("arch", "?"),
+      (m.get("profile", "?"), v, m.get("arch", "?"),
        m.get("schema", "?"), m.get("reg", "?"), len(f),
        ",".join(f), o.get("font_px", "-")))' 2>/dev/null || true
+}
+
+cli_version() {
+    local version="$CLI_VERSION"
+    # A CLI run from its source checkout can read that checkout's release.
+    if [ "$version" = '@VISOR_CLI_VERSION@' ]; then
+        version="$(sed -n 's/^pkgver=//p' "$(script_dir)/PKGBUILD" 2>/dev/null | head -1 || true)"
+    fi
+    printf '%s\n' "${version:-Unknown}"
+}
+
+installed_efi_path() {
+    local esp="$1" candidate
+    for candidate in "$(host_efi_name)" visor_x64.efi visor_aa64.efi; do
+        if [ -f "$esp/EFI/visor/$candidate" ]; then
+            printf '%s/EFI/visor/%s\n' "$esp" "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+report_manifest_version() {
+    local label="$1" blob="$2" fields="$3" version
+    if [ -z "$blob" ]; then
+        printf '%s: Unavailable (no embedded manifest)\n' "$label"
+        return 0
+    fi
+    version="$(printf '%s' "$fields" | cut -f2)"
+    if [ -n "$version" ] && [ "$version" != '?' ]; then
+        printf '%s: %s\n' "$label" "$version"
+    else
+        printf '%s: Unavailable (cannot read version from manifest)\n' "$label"
+    fi
+}
+
+report_unreadable_efi_version() {
+    printf '%s: Unreadable\n' "$1"
+    warn "cannot read $2 (permission denied) - re-run with sudo"
+}
+
+report_efi_version() {
+    local label="$1" binary="$2" blob fields
+    if [ ! -r "$binary" ]; then
+        report_unreadable_efi_version "$label" "$binary"
+        return 1
+    fi
+    blob="$(manifest_blob "$binary")"
+    fields="$(manifest_fields "$blob")"
+    report_manifest_version "$label" "$blob" "$fields"
+}
+
+report_installed_efi_version() {
+    local esp="$1" unreadable="$2" binary
+    if [ -z "$esp" ]; then
+        printf 'Installed EFI version: Unavailable (ESP not detected)\n'
+    elif [ -n "$unreadable" ]; then
+        printf 'Installed EFI version: Unreadable\n'
+        return 1
+    elif [ ! -d "$esp" ]; then
+        printf 'Installed EFI version: Unavailable (ESP path not found)\n'
+        return 1
+    elif binary="$(installed_efi_path "$esp")"; then
+        report_efi_version 'Installed EFI version' "$binary"
+    else
+        printf 'Installed EFI version: Not installed\n'
+    fi
+}
+
+cmd_version() {
+    local esp="" binary="" unreadable=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --esp) esp="$(need_value "$1" "${2:-}")"; shift 2 ;;
+            --binary) binary="$(need_value "$1" "${2:-}")"; shift 2 ;;
+            -h|--help) usage; return 0 ;;
+            *) die "unknown version option: $1" ;;
+        esac
+    done
+
+    printf 'CLI version: %s\n' "$(cli_version)"
+    if [ -n "$binary" ]; then
+        [ -f "$binary" ] || die "EFI file not found: $binary"
+        report_efi_version 'Binary version' "$binary"
+    else
+        esp="$(resolve_esp "$esp" || true)"
+        if [ -n "$esp" ] && unreadable="$(unreadable_esp_dir "$esp")"; then
+            warn "cannot read $unreadable (permission denied) - re-run with sudo"
+        fi
+        report_installed_efi_version "$esp" "$unreadable"
+    fi
 }
 
 runtime_manifest() {
@@ -2394,6 +2497,7 @@ main() {
         encrypt) shift; cmd_encrypt "$@" ;;
         convert) shift; cmd_convert "$@" ;;
         features) shift; cmd_features "$@" ;;
+        version|--version) shift; cmd_version "$@" ;;
         uninstall) shift; cmd_uninstall "$@" ;;
         status) shift; cmd_status "$@" ;;
         config) shift; cmd_config "$@" ;;
