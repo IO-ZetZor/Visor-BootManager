@@ -68,7 +68,7 @@ GNU_EFI_LIB ?= $(dir $(CRT0))
 VERS = $(SRC_DIR)/efi.vers
 
 EFI_LDFLAGS = -nostdlib -znocombreloc -z notext -T $(LDS) -shared \
-              -Bsymbolic -Wl,--version-script=$(VERS) -L $(GNU_EFI_LIB)
+              -Bsymbolic -Wl,--no-undefined,--version-script=$(VERS) -L $(GNU_EFI_LIB)
 EFI_LDLIBS  = -lefi -lgnuefi
 
 include features/features.mk

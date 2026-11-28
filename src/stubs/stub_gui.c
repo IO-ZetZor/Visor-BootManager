@@ -35,6 +35,15 @@ void gui_set_logo(gui_state_t *state, CHAR16 *path) {
     (void)state; (void)path;
 }
 
+void gui_set_splash(gui_state_t *state, CHAR16 *path) {
+    (void)state; (void)path;
+}
+
+int gui_draw_splash(gui_state_t *state) {
+    (void)state;
+    return 0;
+}
+
 EFI_STATUS gui_set_mode(gui_state_t *state, UINTN want_w, UINTN want_h, int want_max) {
     (void)state; (void)want_w; (void)want_h; (void)want_max;
     return EFI_UNSUPPORTED;
