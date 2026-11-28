@@ -318,7 +318,8 @@ static void nvsh_nvram_pass(const CHAR16 *run, int mode, int dry_run,
         return;
     }
 
-    UINT16 *list = efi_allocate_pool((n + 1) * sizeof(*list));
+    UINTN list_bytes = (n + 1) * sizeof(UINT16);
+    UINT16 *list = efi_allocate_pool(list_bytes);
     if (!list) {
         nsh_log(L"selfheal: out of memory parsing BootOrder");
         efi_free_pool(od);
@@ -430,12 +431,16 @@ static void nvsh_nvram_pass(const CHAR16 *run, int mode, int dry_run,
             nsh_log(L"selfheal: BootOrder needs %s (entry %s)",
                     rep->normal_boot ? L"promotion to head" : L"re-add", bn);
             if (!dry_run) {
-                UINT8 ob[NVSH_SLOTS * sizeof(UINT16)];
+                /* Reuse the checked dynamic list allocation for the wire
+                 * representation, rather than a fixed stack-sized buffer. */
+                UINT8 *ob = (UINT8 *)list;
                 UINTN k = 0;
-                for (UINTN i = 0; i < nn; i++) {
-                    ob[k] = (UINT8)list[i];
-                    ob[k + 1] = (UINT8)(list[i] >> 8);
-                    k += 2;
+                if (nvsh_encode_bootorder(list, nn, ob, list_bytes, &k)) {
+                    rep->error = NVSH_ERR_BOOTMGR;
+                    rep->order_updated = 0;
+                    efi_free_pool(list);
+                    efi_free_pool(od);
+                    return;
                 }
                 EFI_STATUS ws = RT->SetVariable(
                     L"BootOrder", &gEfiGlobalVariableGuid,

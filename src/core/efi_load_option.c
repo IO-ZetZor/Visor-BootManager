@@ -158,6 +158,19 @@ int nvsh_walk_filepath(const UINT8 *dp, UINTN dp_len, const CHAR16 **path) {
     return 0;
 }
 
+int nvsh_encode_bootorder(const UINT16 *list, UINTN n, UINT8 *out,
+                          UINTN cap, UINTN *size) {
+    if (n > ~(UINTN)0 / 2 || (n && (!list || !out)) || cap < n * 2)
+        return -1;
+    for (UINTN i = 0; i < n; i++) {
+        UINT16 value = list[i]; /* list and out may be the same allocation */
+        out[2 * i] = (UINT8)value;
+        out[2 * i + 1] = (UINT8)(value >> 8);
+    }
+    if (size) *size = n * 2;
+    return 0;
+}
+
 /* The device prefix ends before FILEPATH. Short-form HD paths intentionally
  * omit the hardware prefix; full paths on different controllers do not match. */
 static int volume_prefix(const UINT8 *dp, UINTN len, UINTN *prefix,
