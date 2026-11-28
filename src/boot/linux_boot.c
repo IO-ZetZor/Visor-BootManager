@@ -429,11 +429,7 @@ EFI_STATUS visor_boot(boot_entry_t *entry, EFI_SYSTEM_TABLE *st) {
             if (initrd_buf && initrd_buf->data && initrd_buf->size) {
                 status = luks_append_keyfile(entry, &initrd_buf);
                 if (EFI_ERROR(status)) {
-                    entry_volume_close(&entry_vol);
-                    free_file_buffer_maybe_wipe(initrd_buf, entry->initrd_encrypted || entry->luks);
-                    if (boot_cmdline_owned) efi_free_pool(boot_cmdline);
-                    clear_entry_password(entry);
-                    return status;
+                    goto pe_cleanup;
                 }
                 initrd_handle = initrd_register(initrd_buf->data, initrd_buf->size);
                 if (initrd_handle) {
@@ -446,21 +442,15 @@ EFI_STATUS visor_boot(boot_entry_t *entry, EFI_SYSTEM_TABLE *st) {
                     if (entry->luks) {
                         efi_log(L"ERROR: luks=1 requires initrd LoadFile2 registration");
                         efi_print(L"LUKS initrd setup failed\r\n");
-                        entry_volume_close(&entry_vol);
-                        free_file_buffer_maybe_wipe(initrd_buf, entry->initrd_encrypted || entry->luks);
-                        if (boot_cmdline_owned) efi_free_pool(boot_cmdline);
-                        clear_entry_password(entry);
-                        return EFI_SECURITY_VIOLATION;
+                        status = EFI_SECURITY_VIOLATION;
+                        goto pe_cleanup;
                     }
                 }
             } else {
                 if (entry->initrd_encrypted || entry->luks) {
                     efi_log(L"ERROR: required initrd failed - refusing to boot");
-                    entry_volume_close(&entry_vol);
-                    free_file_buffer_maybe_wipe(initrd_buf, entry->initrd_encrypted || entry->luks);
-                    if (boot_cmdline_owned) efi_free_pool(boot_cmdline);
-                    clear_entry_password(entry);
-                    return EFI_SECURITY_VIOLATION;
+                    status = EFI_SECURITY_VIOLATION;
+                    goto pe_cleanup;
                 }
                 efi_log(L"WARN: initrd load failed - continuing without it");
                 efi_log(entry->initrd_path ? entry->initrd_path : L"(null path)");
@@ -470,20 +460,14 @@ EFI_STATUS visor_boot(boot_entry_t *entry, EFI_SYSTEM_TABLE *st) {
             efi_log(L"linux: building supplemental LUKS keyfile initrd for PE/UKI");
             status = luks_build_keyfile_archive(entry, &initrd_buf);
             if (EFI_ERROR(status)) {
-                entry_volume_close(&entry_vol);
-                if (boot_cmdline_owned) efi_free_pool(boot_cmdline);
-                clear_entry_password(entry);
-                return status;
+                goto pe_cleanup;
             }
             initrd_handle = initrd_register(initrd_buf->data, initrd_buf->size);
             if (!initrd_handle) {
                 efi_log(L"ERROR: could not install supplemental LUKS initrd LoadFile2 protocol");
                 efi_print(L"LUKS initrd setup failed\r\n");
-                entry_volume_close(&entry_vol);
-                free_file_buffer_wipe(initrd_buf);
-                if (boot_cmdline_owned) efi_free_pool(boot_cmdline);
-                clear_entry_password(entry);
-                return EFI_SECURITY_VIOLATION;
+                status = EFI_SECURITY_VIOLATION;
+                goto pe_cleanup;
             }
             efi_log(L"luks: supplemental keyfile initrd ready");
         }
@@ -507,10 +491,14 @@ EFI_STATUS visor_boot(boot_entry_t *entry, EFI_SYSTEM_TABLE *st) {
         { CHAR16 m[80]; SPrint(m, sizeof(m), L"linux: StartImage returned 0x%lx", (long)status);
           efi_log(m); }
         efi_print(L"ERROR: kernel StartImage returned - boot failed\r\n");
-        if (initrd_handle) initrd_unregister(initrd_handle);
+pe_cleanup:
+        /* Unload while its borrowed LoadOptions and initrd protocol live. */
         BS->UnloadImage(kernel_handle);
+        if (initrd_handle) initrd_unregister(initrd_handle);
+        entry_volume_close(&entry_vol);
         free_file_buffer_maybe_wipe(initrd_buf, entry->initrd_encrypted || entry->luks);
         if (boot_cmdline_owned) efi_free_pool(boot_cmdline);
+        clear_entry_password(entry);
         return status;
     }
 
