@@ -157,3 +157,44 @@ int nvsh_walk_filepath(const UINT8 *dp, UINTN dp_len, const CHAR16 **path) {
     }
     return 0;
 }
+
+/* The device prefix ends before FILEPATH. Short-form HD paths intentionally
+ * omit the hardware prefix; full paths on different controllers do not match. */
+static int volume_prefix(const UINT8 *dp, UINTN len, UINTN *prefix,
+                          UINTN *hd) {
+    UINTN off = 0;
+    *hd = ~(UINTN)0;
+    while (off <= len && len - off >= 4) {
+        UINTN n = (UINTN)dp[off + 2] | ((UINTN)dp[off + 3] << 8);
+        if (n < 4 || n > len - off) return 0;
+        if (dp[off] == NVSH_DP_TYPE_MEDIA && dp[off + 1] == NVSH_DP_SUBTYPE_FILEPATH) {
+            *prefix = off;
+            return off != 0;
+        }
+        if (dp[off] == NVSH_DP_TYPE_END) return 0;
+        if (dp[off] == NVSH_DP_TYPE_MEDIA && dp[off + 1] == 1 && n == 42)
+            *hd = off;
+        off += n;
+    }
+    return 0;
+}
+
+int nvsh_device_paths_same_volume(const UINT8 *a, UINTN alen,
+                                  const UINT8 *b, UINTN blen) {
+    UINTN ap, bp, ah, bh;
+    if (!a || !b || !volume_prefix(a, alen, &ap, &ah) ||
+        !volume_prefix(b, blen, &bp, &bh)) return 0;
+    if (ap == bp) {
+        UINTN i = 0;
+        while (i < ap && a[i] == b[i]) i++;
+        if (i == ap) return 1;
+    }
+    /* Only a genuinely abbreviated partition path may omit hardware. */
+    if (ah == ~(UINTN)0 || bh == ~(UINTN)0 || (ah && bh)) return 0;
+    if (ap - ah != bp - bh) return 0;
+    /* Do not resolve an unsigned HD node to an arbitrary similar partition. */
+    if (!a[ah + 41] || !b[bh + 41]) return 0;
+    for (UINTN i = 0; i < ap - ah; i++)
+        if (a[ah + i] != b[bh + i]) return 0;
+    return 1;
+}

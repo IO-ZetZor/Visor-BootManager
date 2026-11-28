@@ -67,5 +67,7 @@ int   nvsh_replan_order(UINT16 *list, UINTN n, UINT16 ours, int mode,
                         int normal_boot, UINTN *new_n);
 int   nvsh_walk_filepath(const UINT8 *dp, UINTN dp_len, const CHAR16 **path);
 int   nvsh_paths_equal16(const CHAR16 *a, const CHAR16 *b);
+int   nvsh_device_paths_same_volume(const UINT8 *a, UINTN alen,
+                                     const UINT8 *b, UINTN blen);
 
 #endif

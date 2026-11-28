@@ -205,15 +205,28 @@ static void nvsh_nvram_pass(const CHAR16 *run, int mode, int dry_run,
     CHAR16 vn[512];
     vn[0] = 0;
     UINTN vnsz = sizeof(vn);
-    EFI_GUID vg;
+    EFI_GUID vg = {0};
     UINT16 slot = 0xFFFF;
     int present = 0;
+    int scan_failed = 0;
     UINTN boot_vars = 0;
+    EFI_DEVICE_PATH *running_dp = efi_make_file_path(
+        efi_boot_volume_handle(), (CHAR16 *)run);
+    UINTN running_len = running_dp ? DevicePathSize(running_dp) : 0;
+    if (!running_dp || running_len < 4) {
+        efi_free_pool(running_dp);
+        rep->error = NVSH_ERR_BOOTMGR;
+        nsh_log(L"selfheal: cannot identify our boot volume - leaving NVRAM untouched");
+        return;
+    }
     EFI_STATUS es = RT->GetNextVariableName(&vnsz, vn, &vg);
     while (!EFI_ERROR(es)) {
         int idx = nvsh_boot_index(vn, (int)nvsh_str16_len(vn));
-        if (idx >= 0 && (UINT16)idx < NVSH_SLOTS) {
+        if (idx >= 0 && (UINT16)idx < NVSH_SLOTS &&
+            !CompareMem(&vg, &gEfiGlobalVariableGuid, sizeof(vg))) {
             boot_vars++;
+            /* Enumeration proves the slot exists even if reading it fails. */
+            used[idx] = 1;
             UINT32 at = 0;
             UINT8 *data = NULL;
             UINTN sz = 0;
@@ -230,15 +243,24 @@ static void nvsh_nvram_pass(const CHAR16 *run, int mode, int dry_run,
                 if (valid) {
                     const CHAR16 *ep = NULL;
                     ours = nvsh_walk_filepath(p, plen, &ep) &&
-                           nvsh_paths_equal16(ep, run);
+                           nvsh_paths_equal16(ep, run) &&
+                           nvsh_device_paths_same_volume(p, plen,
+                               (const UINT8 *)running_dp, running_len);
                 }
-                if (valid) used[num] = 1;
                 if (ours) { present = 1; slot = num; }
                 efi_free_pool(data);
+            } else if (s != EFI_NOT_FOUND) {
+                scan_failed = 1;
             }
         }
         vnsz = sizeof(vn);
         es = RT->GetNextVariableName(&vnsz, vn, &vg);
+    }
+    efi_free_pool(running_dp);
+    if (es != EFI_NOT_FOUND || scan_failed) {
+        rep->error = NVSH_ERR_BOOTMGR;
+        nsh_log(L"selfheal: incomplete boot-variable scan - leaving NVRAM untouched");
+        return;
     }
     {
         UINTN used_n = 0, first_free = NVSH_SLOTS, first_present = NVSH_SLOTS;
