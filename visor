@@ -296,6 +296,25 @@ resolve_esp() {
     detect_esp
 }
 
+unreadable_esp_dir() {
+    local esp="$1" dir="$1"
+    # If the ESP cannot be stat'ed, check the nearest existing ancestor.
+    while [ ! -e "$dir" ] && [ ! -L "$dir" ]; do
+        dir="$(dirname -- "$dir")"
+    done
+    if [ -d "$dir" ] && [ ! -x "$dir" ]; then
+        printf '%s\n' "$dir"
+        return 0
+    fi
+    for dir in "$esp" "$esp/EFI" "$esp/EFI/visor"; do
+        if [ -d "$dir" ] && { [ ! -r "$dir" ] || [ ! -x "$dir" ]; }; then
+            printf '%s\n' "$dir"
+            return 0
+        fi
+    done
+    return 1
+}
+
 check_install_esp() {
     local esp="$1" dest dir
     [ -n "$esp" ] || die "Could not find the ESP. Re-run with: --esp /your/esp/mount"
@@ -750,10 +769,18 @@ cmd_doctor() {
         fi
     done
 
+    local unreadable=""
     esp="$(resolve_esp "$esp" || true)"
-    if [ -n "$esp" ]; then
+    [ -z "$esp" ] || printf 'ESP: %s\n' "$esp"
+    if [ -z "$esp" ]; then
+        printf 'warn ESP not detected; pass --esp PATH for install checks\n'
+    elif unreadable="$(unreadable_esp_dir "$esp")"; then
+        printf 'warn %s: unreadable\n' 'install dir' 'installed EFI' 'installed config' \
+            'boot log' 'icons dir' 'backgrounds dir' 'drivers dir' 'encrypted artifacts'
+        printf 'warn cannot read %s (permission denied) - re-run with sudo\n' "$unreadable"
+        ok=0
+    else
         local root="$esp/EFI/visor"
-        printf 'ESP: %s\n' "$esp"
         [ -d "$root" ] && printf 'ok  install dir\n' || { printf 'miss install dir: %s\n' "$root"; ok=0; }
         [ -f "$root/$(host_efi_name)" ] && printf 'ok  installed EFI\n' || { printf 'miss installed EFI\n'; ok=0; }
         if [ -f "$root/boot.conf" ]; then
@@ -805,8 +832,6 @@ EOF
         fi
         [ "$venc_count" -eq 0 ] && printf 'ok  encrypted artifacts: none found\n'
         [ "$old_venc" -eq 0 ] || ok=0
-    else
-        printf 'warn ESP not detected; pass --esp PATH for install checks\n'
     fi
 
     [ -z "$config_file" ] && [ -f ./boot.conf ] && config_file=./boot.conf
@@ -849,7 +874,8 @@ EOF
         printf 'warn secure boot state unavailable; bootctl missing\n'
     fi
 
-    if [ "$sb_enabled" -eq 1 ] && [ -n "$esp" ] && [ -d "$esp/EFI/visor/drivers" ]; then
+    if [ "$sb_enabled" -eq 1 ] && [ -n "$esp" ] && [ -z "$unreadable" ] &&
+       [ -d "$esp/EFI/visor/drivers" ]; then
         printf 'warn secure boot enabled with filesystem drivers present; firmware or shim must trust them\n'
     fi
 
