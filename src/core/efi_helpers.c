@@ -132,6 +132,13 @@ int mem_equal(const void *a, const void *b, UINTN n) {
     return diff == 0;
 }
 
+int efi_password_equal(CHAR16 *a, CHAR16 *b) {
+    if (!a || !b) return 0;
+    UINTN n = efi_strlen16(a);
+    if (n != efi_strlen16(b)) return 0;
+    return mem_equal(a, b, n * sizeof(CHAR16));
+}
+
 CHAR16* efi_strchr(CHAR16 *s, CHAR16 c) {
     while (*s && *s != c) s++;
     return (*s == c) ? s : NULL;

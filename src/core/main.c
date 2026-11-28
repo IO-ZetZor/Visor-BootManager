@@ -1086,7 +1086,7 @@ boot_selected:
 
             if (!confirm) break;
 
-            if (pw && again && mem_equal(pw, again, (efi_strlen16(pw) + 1) * sizeof(CHAR16))) {
+            if (efi_password_equal(pw, again)) {
                 wipe_password(&again);
                 break;
             }

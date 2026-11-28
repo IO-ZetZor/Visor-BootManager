@@ -14,6 +14,7 @@ UINTN efi_strlen16(CHAR16 *s);
 int text_eq_ci(CHAR16 *a, const CHAR16 *b);
 int visor_cmdline_has_word(CHAR16 *cmdline, CHAR16 *word);
 int mem_equal(const void *a, const void *b, UINTN n);
+int efi_password_equal(CHAR16 *a, CHAR16 *b);
 UINTN efi_strlen8(const char *s);
 CHAR16* efi_strchr(CHAR16 *s, CHAR16 c);
 
