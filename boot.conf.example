@@ -229,11 +229,14 @@ quiet=0
 #   title version linux        required title plus a linux kernel or an efi
 #   efi   initrd options       program; efi-only entries are chainloaded
 #   machine-id architecture    arch mismatch (e.g. EFIARM on x86_64) is skipped
-#   sort-key                   groups sort by ostree index (newest first) then
-#                              alphabetically by sort-key; repeated initrd and
-#                              options lines accumulate in order. Entry
-#                              basenames ending in +N-M drive the boot-counter
-#                              (tries-left) rollback behaviour.
+#   sort-key                   deployments within a group sort by OSTree index,
+#                              then explicit sort-key (ascending by default). When those
+#                              tie, versions sort newest first, with unversioned
+#                              entries last. Entry filenames break ties.
+#                              Repeated initrd and options lines accumulate in
+#                              order. Basenames ending in +N-M drive boot counting.
+#                              The default skips exhausted deployments when an
+#                              eligible one exists.
 #
 
 

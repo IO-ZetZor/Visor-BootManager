@@ -57,6 +57,7 @@ int scan_vendor_loaders(config_t *config, EFI_FILE_PROTOCOL *root);
 CHAR16* read_text_from_root(EFI_FILE_PROTOCOL *root, CHAR16 *path);
 int wcs16casecmp(CHAR16 *a, CHAR16 *b);
 int bls_detect(config_t *config, int quick);
+UINTN bls_default_deployment(const deployment_t *deps, UINTN count);
 void tag_entries_since(config_t *config, UINTN first,
                               EFI_HANDLE volume);
 int scope_wants_volume(int quick, EFI_HANDLE vol);

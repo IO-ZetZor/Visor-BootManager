@@ -523,6 +523,7 @@ static UINTN prune_self_deployments(config_t *config, boot_entry_t *e) {
     UINTN orig_sel     = e->deploy_sel;
     UINTN below_default = 0, below_sel = 0;
     UINTN keep = 0, dropped = 0;
+    int default_dropped = 0, selected_dropped = 0;
 
     /* config_add_entry() gives the entry its own copy of the default command
        line when the deployment had no options of its own. That copy is not
@@ -536,7 +537,9 @@ static UINTN prune_self_deployments(config_t *config, boot_entry_t *e) {
         deployment_t *d = &e->deployments[i];
         if (path_is_self(e, d->kernel)) {
             if (i < orig_default) below_default++;
+            if (i == orig_default) default_dropped = 1;
             if (i < orig_sel)     below_sel++;
+            if (i == orig_sel)    selected_dropped = 1;
             /* The entry's own path fields alias these strings, and
                free_entry_contents() frees them when the group goes away. Clear
                the aliases before freeing so nothing is released twice. */
@@ -559,8 +562,9 @@ static UINTN prune_self_deployments(config_t *config, boot_entry_t *e) {
     e->deploy_count = keep;
     if (!keep) return dropped;
 
-    e->deploy_default = orig_default - below_default;
-    e->deploy_sel     = orig_sel - below_sel;
+    e->deploy_default = default_dropped ? bls_default_deployment(e->deployments, keep)
+                                       : orig_default - below_default;
+    e->deploy_sel = selected_dropped ? e->deploy_default : orig_sel - below_sel;
     if (e->deploy_default >= keep) e->deploy_default = keep - 1;
     if (e->deploy_sel >= keep) e->deploy_sel = keep - 1;
     deployment_t *d = &e->deployments[e->deploy_default];

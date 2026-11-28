@@ -56,38 +56,145 @@ static int bls_arch_ok(CHAR16 *arch) {
 #endif
 }
 
-static int bls_deploy_precedes(bls_rec_t *a, bls_rec_t *b, int ia, int ib) {
+static int bls_digit(CHAR16 c) { return c >= '0' && c <= '9'; }
+static int bls_alpha(CHAR16 c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+static int bls_version_char(CHAR16 c) {
+    return bls_digit(c) || bls_alpha(c) || c == '-' || c == '.' ||
+           c == '~' || c == '^';
+}
+
+/* UAPI.10 Version Format Specification: compare numeric components without
+ * converting them to bounded integers; '~' precedes end, then '-', '^', '.'. */
+static int bls_version_cmp(const CHAR16 *a, const CHAR16 *b) {
+    if (!a) a = L"";
+    if (!b) b = L"";
+    for (;;) {
+        while (*a && !bls_version_char(*a)) a++;
+        while (*b && !bls_version_char(*b)) b++;
+        if (*a == '~' || *b == '~') {
+            if (*a != '~') return 1;
+            if (*b != '~') return -1;
+            a++; b++; continue;
+        }
+        if (!*a || !*b) return !!*a - !!*b;
+        const CHAR16 special[] = { '-', '^', '.', 0 };
+        int skipped = 0;
+        for (UINTN i = 0; special[i]; i++) {
+            if (*a == special[i] || *b == special[i]) {
+                if (*a != special[i]) return 1;
+                if (*b != special[i]) return -1;
+                a++; b++; skipped = 1; break;
+            }
+        }
+        if (skipped) continue;
+        int a_digit = bls_digit(*a), b_digit = bls_digit(*b);
+        if (a_digit != b_digit) return a_digit ? 1 : -1;
+        if (a_digit) {
+            while (*a == '0') a++;
+            while (*b == '0') b++;
+            const CHAR16 *ae = a, *be = b;
+            while (bls_digit(*ae)) ae++;
+            while (bls_digit(*be)) be++;
+            UINTN na = (UINTN)(ae - a), nb = (UINTN)(be - b);
+            if (na != nb) return na > nb ? 1 : -1;
+            for (UINTN i = 0; i < na; i++)
+                if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1;
+            a = ae; b = be; continue;
+        }
+        while (bls_alpha(*a) && bls_alpha(*b)) {
+            if (*a != *b) return *a > *b ? 1 : -1;
+            a++; b++;
+        }
+        if (bls_alpha(*a) != bls_alpha(*b)) return bls_alpha(*a) ? 1 : -1;
+    }
+}
+
+/* Return the start of a valid counter suffix, or the full path length. */
+static UINTN bls_tries(CHAR16 *name, int *left, int *done) {
+    *left = -1; *done = 0;
+    UINTN n = efi_strlen16(name);
+    INTN plus = -1;
+    for (UINTN i = 0; i < n; i++) {
+        if (name[i] == '\\' || name[i] == '/') plus = -1;
+        else if (name[i] == '+') plus = (INTN)i;
+    }
+    if (plus < 0) return n;
+    UINTN i = (UINTN)plus + 1;
+    int l = 0, d = 0;
+    if (!bls_digit(name[i])) return n;
+    while (bls_digit(name[i])) {
+        int digit = name[i] - '0';
+        if (l > (0x7fffffff - digit) / 10) return n;
+        l = l * 10 + digit; i++;
+    }
+    if (name[i] == '-') {
+        i++;
+        if (!bls_digit(name[i])) return n;
+        while (bls_digit(name[i])) {
+            int digit = name[i] - '0';
+            if (d > (0x7fffffff - digit) / 10) return n;
+            d = d * 10 + digit; i++;
+        }
+    }
+    if (!equals_ci(name + i, L".conf")) return n;
+    *left = l; *done = d;
+    return (UINTN)plus;
+}
+
+static UINTN bls_entry_stem_length(CHAR16 *name) {
+    UINTN len = efi_strlen16(name);
+    if (!ends_with_ci(name, L".conf")) return len;
+    int left, done;
+    UINTN stem = bls_tries(name, &left, &done);
+    return stem < len ? stem : len - 5;
+}
+
+static void bls_filename_id(CHAR16 *path, CHAR16 out[MAX_PATH]) {
+    CHAR16 *name = path ? path : L"";
+    for (CHAR16 *p = name; *p; p++)
+        if (*p == '/' || *p == '\\') name = p + 1;
+    UINTN len = bls_entry_stem_length(name);
+    if (len >= MAX_PATH) len = MAX_PATH - 1;
+    CopyMem(out, name, len * sizeof(CHAR16));
+    out[len] = 0;
+}
+
+static int bls_deploy_precedes(const bls_rec_t *a, const bls_rec_t *b) {
     int oa = a->ot_idx, ob = b->ot_idx;
     if (oa >= 0 || ob >= 0) {
-        /* OSTree titles "(ostree:N)": N=0 is the booted/default deployment,
-         * higher N are rollbacks - so the lower index comes first. Records
-         * without an index sort after every indexed one. */
+        /* OSTree uses index zero for its default deployment. */
         if (oa < 0) return 0;
         if (ob < 0) return 1;
         if (oa != ob) return oa < ob;
     }
-    if (a->sort_key && b->sort_key) {
+
+    int a_key = a->sort_key && *a->sort_key;
+    int b_key = b->sort_key && *b->sort_key;
+    if (a_key != b_key) return a_key;
+    if (a_key) {
         int c = efi_strcmp(a->sort_key, b->sort_key);
         if (c != 0) return c < 0;
+        c = efi_strcmp(a->machine ? a->machine : L"",
+                       b->machine ? b->machine : L"");
+        if (c != 0) return c < 0;
     }
-    if (a->sort_key && !b->sort_key) return 1;
-    if (!a->sort_key && b->sort_key) return 0;
-    return ia < ib;
-}
 
-static void bls_tries(CHAR16 *name, int *left, int *done) {
-    *left = -1; *done = 0;
-    UINTN n = 0; while (name[n]) n++;
-    INTN plus = -1;
-    for (UINTN i = 0; i < n; i++) if (name[i] == '+') plus = (INTN)i;
-    if (plus < 0) return;
-    UINTN i = (UINTN)plus + 1;
-    int l = 0, got = 0;
-    while (name[i] >= '0' && name[i] <= '9') { l = l * 10 + (name[i] - '0'); i++; got = 1; }
-    if (!got) return;
-    int d = 0;
-    if (name[i] == '-') { i++; while (name[i] >= '0' && name[i] <= '9') { d = d * 10 + (name[i] - '0'); i++; } }
-    *left = l; *done = d;
+    int a_version = a->version && *a->version;
+    int b_version = b->version && *b->version;
+    if (a_version != b_version) return a_version;
+    if (a_version) {
+        int c = bls_version_cmp(a->version, b->version);
+        if (c != 0) return c > 0;
+    }
+
+    CHAR16 an[MAX_PATH], bn[MAX_PATH];
+    bls_filename_id(a->conf, an);
+    bls_filename_id(b->conf, bn);
+    int c = bls_version_cmp(an, bn);
+    if (c != 0) return c > 0;
+    return efi_strcmp(a->conf ? a->conf : L"", b->conf ? b->conf : L"") < 0;
 }
 
 static CHAR16* base_title_dup(CHAR16 *t) {
@@ -226,7 +333,7 @@ int bls_detect(config_t *config, int quick) {
         for (int a = 1; a < n; a++) {
             int key = idx[a];
             int b = a - 1;
-            while (b >= 0 && bls_deploy_precedes(&recs[key], &recs[idx[b]], key, idx[b])) {
+            while (b >= 0 && bls_deploy_precedes(&recs[key], &recs[idx[b]])) {
                 idx[b + 1] = idx[b]; b--;
             }
             idx[b + 1] = key;
@@ -255,8 +362,7 @@ int bls_detect(config_t *config, int quick) {
             continue;
         }
 
-        UINTN def = 0;
-        if (n > 1 && deps[0].tries_left == 0) def = 1;
+        UINTN def = bls_default_deployment(deps, (UINTN)n);
 
         CHAR16 *dispname = base_title_dup(recs[idx[0]].title);
         CHAR16 *dispicon = distro_icon(dispname);
@@ -290,6 +396,8 @@ int bls_detect(config_t *config, int quick) {
         if (recs[i].options) efi_free_pool(recs[i].options);
         if (recs[i].machine) efi_free_pool(recs[i].machine);
         if (recs[i].conf) efi_free_pool(recs[i].conf);
+        if (recs[i].arch) efi_free_pool(recs[i].arch);
+        if (recs[i].sort_key) efi_free_pool(recs[i].sort_key);
     }
 
     if (groups) {

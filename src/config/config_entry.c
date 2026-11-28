@@ -213,6 +213,14 @@ EFI_STATUS parse_entry(config_t *config, CHAR16 **lines, UINTN *idx,
     return EFI_SUCCESS;
 }
 
+UINTN bls_default_deployment(const deployment_t *deps, UINTN count) {
+    for (UINTN i = 0; i < count; i++)
+        if (deps[i].tries_left != 0) return i;
+
+    /* Keep the existing rollback choice when every deployment is exhausted. */
+    return count > 1 ? 1 : 0;
+}
+
 void bls_decrement(boot_entry_t *e) {
     if (!e || e->deploy_count == 0) return;
     UINTN s = e->deploy_sel; if (s >= e->deploy_count) s = 0;
