@@ -94,16 +94,16 @@ autoboot=0
 #       frame - and the key that opens the menu still works, it just starts the
 #       GUI on demand.
 # The same GUI-less path is taken whenever autoboot=1 with splash=0: Visor draws
-# nothing, never clears the screen and prints no boot text. Whether its startup
-# checkpoints appear on top of the logo is the checkpoints= option below.
+# no menu and never clears the framebuffer. The initial checkpoint still prints;
+# later checkpoints are controlled by the checkpoints= option below.
 #splash_gui=1
 
-# Startup checkpoints on the console: "Visor loading...", "reading boot.conf",
-# "opening boot.log", "log ready, reading the firmware clock". Console output only
-# - they run before boot.log is open, so they never reach the log. On by default:
-# the last line on screen names the step a frozen machine died in. Set 0 for a
-# completely clean screen under fastboot; they are printed anyway when boot.conf
-# itself cannot be read.
+# "Visor loading... reading boot.conf" always prints before config I/O, so a
+# blocked config read leaves a checkpoint. This switch controls later console
+# checkpoints: "boot.conf checked", "opening boot.log", and "log ready, reading
+# the boot clock". Console output only; these lines are not written to boot.log.
+# On by default. Set 0 to suppress the later lines, including during fastboot;
+# the initial line still prints. Later lines stay on if reading boot.conf fails.
 # (alias: startup_text)
 #checkpoints=1
 

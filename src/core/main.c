@@ -451,10 +451,9 @@ static CHAR16* text_prompt_password(CHAR16 *label) {
     /**
      * efi_main - bring up logging, the GUI and the menu, then boot an entry.
      *
-     * Order matters for diagnosis: the console checkpoints and the log header
-     * are written before the first RT->GetTime call, so a hang in the firmware
-     * clock leaves a named checkpoint on screen and a non-empty boot.log
-     * instead of a silent freeze.
+     * The first console checkpoint precedes config I/O. Later checkpoints
+     * follow the config setting and identify logging and menu setup stages.
+     * Console output is itself a firmware call and may fail to return.
      *
      * @param image_handle this image's handle
      * @param system_table firmware system table
@@ -471,29 +470,22 @@ static CHAR16* text_prompt_password(CHAR16 *label) {
         RT = system_table->RuntimeServices;
         IH = image_handle;
 
-        /* boot.conf decides whether these checkpoints print at all, so it has
-         * to be read before the first line.  That read is the one path the
-         * checkpoints no longer cover: on a machine that hangs while reading
-         * the config, nothing appears on screen - which is why an unreadable
-         * config leaves checkpoints on instead of off. */
+        /* Print before the config read can enter filesystem firmware. This
+         * first checkpoint cannot depend on the file we are about to read.
+         * If it never appears, console output or earlier startup may hang. */
+        efi_print(L"Visor loading... reading boot.conf\r\n");
+
+        /* boot.conf controls file logging and the remaining checkpoints. */
         int early_file_log = 1, early_checkpoints = 1;
         config_early_flags(&early_file_log, &early_checkpoints);
 
-        /* Checkpoint: this line is the last thing printed before any firmware
-         * call that is not a plain protocol lookup.  If it appears and the
-         * machine still freezes, the fault is in the file/log or GUI setup
-         * below; if it never appears, it is in the entry path, the safe
-         * library initialization above, or the constructor run.  A diagnostic
-         * build also prints a stage-0 line from the PE entry point. */
         if (early_checkpoints)
-            efi_print(L"Visor loading...\r\n");
+            efi_print(L"Visor: boot.conf checked\r\n");
 
         /* Every step below up to the GUI touches the ESP through the FAT
          * driver, and that driver may itself ask RT->GetTime for file
          * timestamps.  These console checkpoints cost nothing and split the
          * file-system path into named steps without using the file system. */
-        if (early_checkpoints)
-            efi_print(L"Visor: reading boot.conf\r\n");
         efi_log_set_file(0);
         efi_log_set_file(early_file_log);
         if (early_file_log) {
@@ -505,21 +497,9 @@ static CHAR16* text_prompt_password(CHAR16 *label) {
         }
         efi_log(L"main: efi_main entered, services initialised");
 
-        /*
-         * Stamp the boot time only after the log file is open and the first
-         * line is on disk.  loader_mark_init() calls RT->GetTime(), a firmware
-         * RuntimeServices call that hangs on some boards; running it first made
-         * that hang look like a silent freeze with an empty boot.log.
-         *
-         * The log file alone is not a trustworthy checkpoint for that call:
-         * EnhancedFatDxe asks RT->GetTime for the file timestamp itself, so on
-         * the very firmware this guards against, opening or writing boot.log
-         * can enter the same hang.  The console line below is the checkpoint
-         * that does not need the FAT driver, so the screen shows whether the
-         * machine got past the log setup even when nothing reaches the ESP.
-         */
+        /* Timing uses the architecture clock; no RuntimeServices RTC call. */
         if (early_checkpoints)
-            efi_print(L"Visor: log ready, reading the firmware clock\r\n");
+            efi_print(L"Visor: log ready, reading the boot clock\r\n");
         loader_mark_init();
 
         /* The console is deliberately left alone here.  A boot that shows no
