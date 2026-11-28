@@ -726,11 +726,13 @@ background=\EFI\visor\backgrounds\default.png
 #   * exports LoaderImageIdentifier (the device path it was launched from) and
 #     LoaderFeatures (bits for ConfigTimeout, EntryDefault/OneShot, MenuDisabled,
 #     etc., plus TPM2 banks when a TPM is active).
-#   * captures LoaderTimeInitUSec at the earliest point in efi_main and
-#     LoaderTimeMenuUSec when the menu first becomes interactive.
+#   * captures LoaderTimeInitUSec during initialization and LoaderTimeMenuUSec
+#     when the menu first becomes interactive. LoaderTime*USec use microseconds
+#     since power-on; they are omitted when that clock origin is unavailable
+#     (including AArch64), rather than exporting wall-clock epoch timestamps.
 #   * exports LoaderEntries (the ordered list of menu entry identifiers, in
 #     on-screen order) and, just before handing off, LoaderEntrySelected plus
-#     LoaderTimeExecUSec.
+#     LoaderTimeExecUSec when the power-on clock is available.
 #   * respects LoaderConfigTimeout / LoaderConfigTimeoutOneShot (menu timeout
 #     overrides, with the OneShot consumed as it is read), and
 #     LoaderEntryDefault / LoaderEntryOneShot (preselecting an entry by its

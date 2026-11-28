@@ -4,43 +4,35 @@
 #include "loader_iface.h"
 #include "efi_helpers.h"
 #include "tcg2.h"
+#include "arch.h"
 
 extern EFI_SYSTEM_TABLE  *ST;
 extern EFI_BOOT_SERVICES *BS;
 extern EFI_HANDLE IH;
 
 static UINT64 g_init_usec = 0;
+static int g_clock_valid;
+static int g_init_marked;
 
 static UINT64 loader_now_usec(void) {
-    EFI_TIME t;
-    if (EFI_ERROR(RT->GetTime(&t, NULL))) return 0;
-    if (t.Year < 1970) return 0;
-
-    static const UINT16 cum[12] =
-        { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
-
-    UINT64 years = (UINT64)t.Year - 1970;
-    UINT64 days  = years * 365 + (years + 1) / 4;
-    if (t.Month >= 1 && t.Month <= 12) days += cum[t.Month - 1];
-
-    if (t.Month > 2 && ((t.Year % 4 == 0 && t.Year % 100 != 0) || t.Year % 400 == 0))
-        days += 1;
-    if (t.Day >= 1) days += (UINT64)t.Day - 1;
-
-    UINT64 secs = days * 86400ULL + (UINT64)t.Hour * 3600ULL +
-                  (UINT64)t.Minute * 60ULL + (UINT64)t.Second;
-    return secs * 1000000ULL + (UINT64)(t.Nanosecond / 1000);
+    return g_clock_valid ? arch_now_us() : 0;
 }
 
 void loader_mark_init(void) {
-    if (!g_init_usec) g_init_usec = loader_now_usec();
+    if (g_init_marked) return;
+    g_init_marked = 1;
+    /* BLI timestamps start at power-on, not the wall clock or our entry.
+     * Omit them where the architecture cannot establish that origin. */
+    g_clock_valid = arch_clock_since_power_on();
+    g_init_usec = loader_now_usec();
 }
 
 void loader_mark_menu(void) {
     static int done = 0;
     if (done) return;
     done = 1;
-    efi_set_loader_var_usec(L"LoaderTimeMenuUSec", loader_now_usec());
+    if (g_clock_valid)
+        efi_set_loader_var_usec(L"LoaderTimeMenuUSec", loader_now_usec());
 }
 
 static CHAR16* id_from_bls_path(CHAR16 *path) {
@@ -143,8 +135,13 @@ static UINT64 loader_feature_bits(config_t *config) {
 void loader_export_common(config_t *config) {
     efi_set_loader_var(L"LoaderInfo", VISOR_LOADER_INFO, 0);
 
-    if (g_init_usec)
+    if (g_clock_valid)
         efi_set_loader_var_usec(L"LoaderTimeInitUSec", g_init_usec);
+    else {
+        efi_unset_loader_var(L"LoaderTimeInitUSec", 0);
+        efi_unset_loader_var(L"LoaderTimeMenuUSec", 0);
+        efi_unset_loader_var(L"LoaderTimeExecUSec", 0);
+    }
 
     if (!efi_loader_var_exists(L"LoaderFirmwareInfo")) {
         CHAR16 buf[128];
@@ -295,5 +292,6 @@ void loader_mark_selected(boot_entry_t *entry) {
         efi_set_loader_var(L"LoaderEntrySelected", id, 0);
         efi_free_pool(id);
     }
-    efi_set_loader_var_usec(L"LoaderTimeExecUSec", loader_now_usec());
+    if (g_clock_valid)
+        efi_set_loader_var_usec(L"LoaderTimeExecUSec", loader_now_usec());
 }

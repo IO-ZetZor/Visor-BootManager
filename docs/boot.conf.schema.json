@@ -417,7 +417,7 @@
       "x-aliases": [
         "loader_interface"
       ],
-      "description": "Export and honor the systemd Boot Loader Interface EFI variables (LoaderInfo, LoaderEntries, LoaderEntrySelected, LoaderDevicePartUUID, LoaderFirmwareInfo/Type, LoaderTimeInitUSec and related timeout and OneShot overrides).",
+      "description": "Export and honor the systemd Boot Loader Interface EFI variables (LoaderInfo, LoaderEntries, LoaderEntrySelected, LoaderDevicePartUUID, LoaderFirmwareInfo/Type and related timeout and OneShot overrides). LoaderTime*USec are exported only when a clock with a known power-on origin is available.",
       "$ref": "#/$defs/bool",
       "default": true
     },

@@ -30,6 +30,12 @@ UINT64 arch_now_us(void) {
     return read_cntvct() / cnt_per_us;
 }
 
+int arch_clock_since_power_on(void) {
+    /* CNTVCT can have a hypervisor-defined offset; its power-on origin
+     * cannot be established through the interfaces available here. */
+    return 0;
+}
+
 typedef struct visor_cpu_arch visor_cpu_arch_t;
 struct visor_cpu_arch {
     void *FlushDataCache;
