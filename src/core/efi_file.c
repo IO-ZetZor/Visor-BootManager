@@ -436,40 +436,49 @@ int efi_write_file(EFI_FILE_PROTOCOL *root, CHAR16 *path,
     return ok;
 }
 
+int efi_rename_file_root(EFI_FILE_PROTOCOL *root, CHAR16 *oldp, CHAR16 *newp) {
+    if (!root || !oldp || !newp) return 0;
+    if (efi_strcmp(oldp, newp) == 0) return 1;
+    EFI_FILE_PROTOCOL *fh = NULL;
+    int ok = 0;
+    if (!EFI_ERROR(root->Open(root, &fh, oldp,
+                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && fh) {
+        UINT64 sz = efi_file_size(fh);
+        if (sz > 0 && sz < 1024 * 1024) {
+            UINT8 *buf = efi_allocate_pool((UINTN)sz);
+            if (buf) {
+                UINTN rd = (UINTN)sz;
+                if (!EFI_ERROR(fh->Read(fh, &rd, buf)) && rd == (UINTN)sz &&
+                    efi_write_file(root, newp, buf, rd)) {
+                    /* Never remove the old record until the bound volume's
+                     * replacement is complete and flushed. Delete closes fh. */
+                    EFI_STATUS ds = fh->Delete(fh);
+                    fh = NULL;
+                    ok = !EFI_ERROR(ds);
+                }
+                efi_free_pool(buf);
+            }
+        }
+        if (fh) fh->Close(fh);
+    }
+    return ok;
+}
+
+int efi_rename_file_on_handle(EFI_HANDLE volume, CHAR16 *oldp, CHAR16 *newp) {
+    EFI_FILE_PROTOCOL *root = efi_open_volume_root(volume);
+    if (!root) return 0;
+    int ok = efi_rename_file_root(root, oldp, newp);
+    root->Close(root);
+    return ok;
+}
+
 int efi_rename_file(CHAR16 *oldp, CHAR16 *newp) {
     UINTN n = 0;
     EFI_HANDLE *h = efi_locate_handle_buffer(&gEfiSimpleFileSystemProtocolGuid, &n);
     if (!h) return 0;
     int ok = 0;
-    for (UINTN i = 0; i < n && !ok; i++) {
-        EFI_FILE_IO_INTERFACE *io = NULL;
-        if (EFI_ERROR(BS->HandleProtocol(h[i], &gEfiSimpleFileSystemProtocolGuid, (void**)&io)) || !io) continue;
-        EFI_FILE_PROTOCOL *root = NULL;
-        g_volume_opens++;
-        if (EFI_ERROR(io->OpenVolume(io, &root)) || !root) continue;
-        EFI_FILE_PROTOCOL *fh = NULL;
-        if (!EFI_ERROR(root->Open(root, &fh, oldp, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && fh) {
-            UINT64 sz = efi_file_size(fh);
-            if (sz > 0 && sz < 1024 * 1024) {
-                UINT8 *buf = efi_allocate_pool((UINTN)sz);
-                if (buf) {
-                    UINTN rd = (UINTN)sz;
-                    if (!EFI_ERROR(fh->Read(fh, &rd, buf)) && rd == (UINTN)sz &&
-                        efi_write_file(root, newp, buf, rd)) {
-                        /* Only remove the old name after the replacement is
-                         * complete and flushed.  If the delete fails, leave
-                         * the old file alone rather than losing either copy. */
-                        EFI_STATUS ds = fh->Delete(fh);
-                        fh = NULL;
-                        ok = !EFI_ERROR(ds);
-                    }
-                    efi_free_pool(buf);
-                }
-            }
-            if (fh) fh->Close(fh);
-        }
-        root->Close(root);
-    }
+    for (UINTN i = 0; i < n && !ok; i++)
+        ok = efi_rename_file_on_handle(h[i], oldp, newp);
     efi_free_pool(h);
     return ok;
 }

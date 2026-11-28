@@ -218,6 +218,10 @@ void bls_decrement(boot_entry_t *e) {
     UINTN s = e->deploy_sel; if (s >= e->deploy_count) s = 0;
     deployment_t *d = &e->deployments[s];
     if (d->tries_left <= 0 || !d->bls_path) return;
+    if (!e->hp_volume || d->tries_done >= 0x7fffffff) {
+        efi_log(L"WARN: cannot update unbound or invalid BLS boot-counter");
+        return;
+    }
 
     UINTN n = 0; while (d->bls_path[n]) n++;
     INTN plus = -1;
@@ -236,14 +240,18 @@ void bls_decrement(boot_entry_t *e) {
     CHAR16 newp[MAX_PATH];
     SPrint(newp, sizeof(newp), L"%s+%d-%d.conf", base, d->tries_left - 1, d->tries_done + 1);
 
-    if (efi_rename_file(d->bls_path, newp)) {
-        CHAR16 *np = efi_strdup(newp);
-        if (np) {
-            efi_free_pool(d->bls_path);
-            d->bls_path = np;
-        }
+    CHAR16 *np = efi_strdup(newp);
+    if (!np) return;
+    /* All deployments in a BLS group belong to e->hp_volume. Do not fall
+     * back to a same-named record on another ESP if this one is unavailable. */
+    if (efi_rename_file_on_handle(e->hp_volume, d->bls_path, np)) {
+        efi_free_pool(d->bls_path);
+        d->bls_path = np;
+        d->tries_left--;
+        d->tries_done++;
         efi_log(L"bls: decremented boot-counter for selected deployment");
     } else {
+        efi_free_pool(np);
         efi_log(L"WARN: could not update boot-counter (read-only /boot?)");
     }
 }

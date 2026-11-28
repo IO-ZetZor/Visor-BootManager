@@ -67,6 +67,9 @@ efi_file_buffer_t* efi_load_file_from_root(EFI_FILE_PROTOCOL *root, CHAR16 *path
                                            int *opened_out);
 
 int efi_rename_file(CHAR16 *oldp, CHAR16 *newp);
+/* These variants never search another filesystem when the target fails. */
+int efi_rename_file_root(EFI_FILE_PROTOCOL *root, CHAR16 *oldp, CHAR16 *newp);
+int efi_rename_file_on_handle(EFI_HANDLE volume, CHAR16 *oldp, CHAR16 *newp);
 int efi_file_set_size(EFI_FILE_PROTOCOL *fh, UINT64 size);
 int efi_write_file(EFI_FILE_PROTOCOL *root, CHAR16 *path,
                    const void *data, UINTN size);
