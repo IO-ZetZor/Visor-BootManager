@@ -441,6 +441,8 @@ quiet=0
 # Which corner the three actions are stacked in:
 #   bottomright (default) | bottomleft | topright | topleft
 #power_position=bottomright
+# The Help item next to the power actions lists the menu shortcuts.
+# Press H or ? to open it, and Esc to return to the menu.
 # Color of each action's accent (its first letter / hotkey). Each defaults to
 # highlight_color if not set.
 #shutdown_color=#F7768E

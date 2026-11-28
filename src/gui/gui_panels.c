@@ -5,7 +5,18 @@ static const struct { CHAR16 *label; int action; } POWER_ACTIONS[] = {
     { L"Shutdown", VISOR_ACTION_SHUTDOWN },
     { L"Reboot",   VISOR_ACTION_REBOOT   },
     { L"Firmware", VISOR_ACTION_FIRMWARE },
+    [POWER_HELP] = { L"Help", VISOR_ACTION_BOOT },
 };
+
+int activate_power_action(gui_state_t *state, UINTN index) {
+    if (index == POWER_HELP) {
+        state->help_open = 1;
+        state->timeout_active = 0;
+        return 0;
+    }
+    state->action = POWER_ACTIONS[index].action;
+    return 1;
+}
 
 void layout_power(gui_state_t *state) {
     UINTN th      = default_power_px(state);
@@ -17,11 +28,20 @@ void layout_power(gui_state_t *state) {
     };
     UINTN isz       = state->power_icon_size ? state->power_icon_size
                                              : default_power_icon_size(state);
+    UINTN icon_count = 0;
+    for (UINTN i = 0; i < POWER_ACTION_COUNT; i++)
+        if (state->power_icons && icon[i]) icon_count++;
+    if (icon_count) {
+        UINTN reserved = 2 * margin + (POWER_ACTION_COUNT - icon_count) * line_h
+                       + icon_count * 16;
+        if (state->screen_height > reserved) {
+            UINTN max_icon = (state->screen_height - reserved) / icon_count;
+            if (isz > max_icon) isz = max_icon;
+        }
+    }
     UINTN icon_line = isz + 16;
 
-    UINTN block_h = 0;
-    for (UINTN i = 0; i < POWER_ACTION_COUNT; i++)
-        block_h += (state->power_icons && icon[i]) ? icon_line : line_h;
+    UINTN block_h = icon_count * icon_line + (POWER_ACTION_COUNT - icon_count) * line_h;
 
     int right_side = (state->power_position == POWER_POS_BOTTOMRIGHT ||
                       state->power_position == POWER_POS_TOPRIGHT);
@@ -29,7 +49,7 @@ void layout_power(gui_state_t *state) {
                       state->power_position == POWER_POS_TOPLEFT);
 
     INTN top = top_side ? (INTN)margin
-                        : (INTN)(state->screen_height - margin - block_h);
+                        : (INTN)state->screen_height - (INTN)margin - (INTN)block_h;
     INTN y = top;
 
     for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
@@ -39,7 +59,7 @@ void layout_power(gui_state_t *state) {
             state->pwr_w[i] = (INTN)isz; state->pwr_h[i] = (INTN)isz;
             y += icon_line;
         } else {
-            UINTN tw = text_width_px(POWER_ACTIONS[i].label, th);
+            UINTN tw = text_width_px(POWER_ACTIONS[i].label, th) + th / 5;
             INTN  x  = right_side ? (INTN)(state->screen_width - margin - tw) : (INTN)margin;
             state->pwr_x[i] = x; state->pwr_y[i] = y;
             state->pwr_w[i] = (INTN)tw; state->pwr_h[i] = (INTN)th;
@@ -56,7 +76,8 @@ void draw_power_actions(gui_state_t *state, int focus_idx, int live) {
         state->shutdown_icon, state->reboot_icon, state->firmware_icon
     };
     color_t key_color[POWER_ACTION_COUNT] = {
-        state->shutdown_color, state->reboot_color, state->firmware_color
+        state->shutdown_color, state->reboot_color, state->firmware_color,
+        state->underline_color
     };
     color_t dim = { 0xC0, 0xC0, 0xC8 };
     if (state->accent_valid)
@@ -84,6 +105,51 @@ void draw_power_actions(gui_state_t *state, int focus_idx, int live) {
                          y, focused ? key_color[i] : dim, th);
         }
     }
+}
+
+void draw_help_overlay(gui_state_t *state) {
+    boot_entry_t *entry = entry_at(state, state->selected);
+    int panel_open = state->version_mode || state->snap_mode;
+    int has_panels = entry && (entry->deploy_count > 1 || entry->snap_count > 0);
+    const key_hint_t rows[] = {
+        { L"V", has_panels ? L"Cycle available panels" : L"No alternate panels" },
+        { entry ? L"Left / Right" : NULL,
+          state->snap_mode ? L"Select a snapshot" : state->version_mode
+                       ? L"Select a deployment" : L"Select a boot entry" },
+        { entry && !panel_open ? L"1-9" : NULL, L"Boot entry by number" },
+        { L"Enter", L"Boot / activate selection" },
+        { entry && !panel_open && state->editor_enabled ? L"E" : NULL, L"Edit selected entry" },
+#if VISOR_HAS_FILEBROWSE
+        { !panel_open ? L"B" : NULL, L"Browse filesystems" },
+#endif
+        { L"S", L"Shut down" },
+        { L"R", L"Reboot" },
+        { L"F", L"Open firmware setup" },
+        { L"Esc", panel_open ? L"Return to entry" : L"Open options / rescue" },
+    };
+    const key_hint_t close[] = { { L"Esc / H / ?", L"close help" } };
+
+    card_t c;
+    card_metrics(state, &c);
+    UINTN body_px = c.body_px > 18 ? 18 : c.body_px;
+    UINTN count = 0, key_width = 0;
+    for (UINTN i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        if (!rows[i].key) continue;
+        UINTN width = text_width_px((CHAR16 *)rows[i].key, body_px);
+        if (width > key_width) key_width = width;
+        count++;
+    }
+    INTN height = c.pad + (INTN)c.title_px + 24
+                + (INTN)count * card_row_h(body_px) + 8 + card_hints_h(&c) + c.pad / 2;
+    fill_rect_alpha(state, 0, 0, state->screen_width, state->screen_height, COLOR_BLACK, 175);
+    card_open(state, &c, 560, height);
+    c.body_px = body_px;
+    c.label_w = (INTN)(key_width + body_px);
+    card_title(state, &c, L"Keyboard shortcuts", state->underline_color, COLOR_WHITE);
+    card_rule(state, &c);
+    for (UINTN i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        if (rows[i].key) card_row(state, &c, rows[i].key, rows[i].label);
+    card_hints(state, &c, close, sizeof(close) / sizeof(close[0]));
 }
 
 UINTN center_info_block_h(gui_state_t *state, UINTN name_px) {

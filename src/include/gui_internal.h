@@ -154,9 +154,10 @@ anim_t* gui_load_anim(CHAR16 *path, icon_t **first_out, UINTN sw, UINTN sh);
 int entry_own_color(gui_state_t *state, boot_entry_t *e, color_t *out);
 int gui_draw_background(gui_state_t *state);
 int anim_tick(gui_state_t *state);
-#define POWER_ACTION_COUNT 3
 void layout_power(gui_state_t *state);
 void draw_power_actions(gui_state_t *state, int focus_idx, int live);
+int activate_power_action(gui_state_t *state, UINTN index);
+void draw_help_overlay(gui_state_t *state);
 void scene_restore_band(gui_state_t *state, INTN y, INTN h);
 #define A_CARDX 0
 #define A_CARDA 1

@@ -219,6 +219,18 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
     if (state->cursor_x >= (INTN)state->screen_width)  state->cursor_x = (INTN)state->screen_width - 1;
     if (state->cursor_y >= (INTN)state->screen_height) state->cursor_y = (INTN)state->screen_height - 1;
 
+    if (state->help_open) {
+        if (btn && !prev_btn &&
+            point_in(state->cursor_x, state->cursor_y, state->pwr_x[POWER_HELP],
+                     state->pwr_y[POWER_HELP], state->pwr_w[POWER_HELP], state->pwr_h[POWER_HELP])) {
+            state->help_open = 0;
+            *menu_redraw = 1;
+        }
+        prev_btn = btn;
+        if (moved) state->cursor_active = 1;
+        return moved ? 2 : 0;
+    }
+
     if (state->version_mode || state->snap_mode) {
         boot_entry_t *se = entry_at(state, state->selected);
         if (state->snap_mode) {
@@ -267,13 +279,13 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
             }
         }
         if (!hovered)
-            for (int i = 0; i < 3; i++) {
+            for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
                 if (state->pwr_w[i] <= 0) continue;
                 if (point_in(state->cursor_x, state->cursor_y,
                              state->pwr_x[i], state->pwr_y[i], state->pwr_w[i], state->pwr_h[i])) {
-                    if (state->focus != FOCUS_POWER || state->power_sel != (UINTN)i) {
+                    if (state->focus != FOCUS_POWER || state->power_sel != i) {
                         state->focus = FOCUS_POWER;
-                        state->power_sel = (UINTN)i;
+                        state->power_sel = i;
                         *menu_redraw = 1;
                     }
                     break;
@@ -293,12 +305,12 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
                 return 1;
             }
         }
-        for (int i = 0; i < 3; i++) {
+        for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
             if (state->pwr_w[i] <= 0) continue;
             if (point_in(state->cursor_x, state->cursor_y,
                          state->pwr_x[i], state->pwr_y[i], state->pwr_w[i], state->pwr_h[i])) {
-                state->action = VISOR_ACTION_SHUTDOWN + i;
-                return 1;
+                *menu_redraw = 1;
+                return activate_power_action(state, i);
             }
         }
     }

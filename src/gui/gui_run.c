@@ -12,6 +12,7 @@ boot_entry_t* gui_run(gui_state_t *state) {
 
     state->timeout_start = efi_get_tick();
     state->action = VISOR_ACTION_BOOT;
+    state->help_open = 0;
 
     BS->SetWatchdogTimer(0, 0, 0, NULL);
 
@@ -63,7 +64,8 @@ boot_entry_t* gui_run(gui_state_t *state) {
             continue;
         }
 
-        if (cap_overlay_live(state)) state->ss_last_input_ms = efi_get_tick();
+        if (state->help_open || cap_overlay_live(state))
+            state->ss_last_input_ms = efi_get_tick();
 
         if (ss_tick(state) && state->ss_level == SS_LEVEL_DIM) {
             ss_transition_to_saver(state);
@@ -82,7 +84,7 @@ boot_entry_t* gui_run(gui_state_t *state) {
 
         if (need_redraw) {
             INTN ghost_y = cursor_lift(state);
-            if (cap_overlay_live(state)) full_redraw = 1;
+            if (state->help_open || cap_overlay_live(state)) full_redraw = 1;
             gui_draw_menu(state, !full_redraw);
             if (state->editing) draw_editor_overlay(state);
 
@@ -108,6 +110,7 @@ boot_entry_t* gui_run(gui_state_t *state) {
                 gui_draw_menu(state, 0);
                 cap_draw_overlay(state);
             }
+            if (state->help_open) draw_help_overlay(state);
 
             if (state->sound_start) {
                 void (*start)(void) = state->sound_start;
@@ -151,9 +154,11 @@ boot_entry_t* gui_run(gui_state_t *state) {
 
         if (!state->editing) {
             int menu_rd = 0;
+            int help_was_open = state->help_open;
             int pr = poll_pointer(state, &menu_rd);
             if (pr || menu_rd) state->ss_last_input_ms = efi_get_tick();
-            if (pr == 1) state->running = 0;
+            if (help_was_open != state->help_open) need_redraw = full_redraw = 1;
+            else if (pr == 1) state->running = 0;
             else if (menu_rd) need_redraw = 1;
             else if (pr == 2 && state->cursor_active && !need_redraw)
                 cursor_move(state);
@@ -164,6 +169,17 @@ boot_entry_t* gui_run(gui_state_t *state) {
             state->ss_last_input_ms = efi_get_tick();
 
             if (state->timeout_active) { state->timeout_active = 0; need_redraw = 1; full_redraw = 1; }
+
+            int help_key = key.UnicodeChar == 'h' || key.UnicodeChar == 'H' ||
+                           key.UnicodeChar == '?';
+            if (state->help_open) {
+                if (help_key || key.UnicodeChar == 0x1B ||
+                    (key.UnicodeChar == 0 && key.ScanCode == SCAN_ESC)) {
+                    state->help_open = 0;
+                    need_redraw = full_redraw = 1;
+                }
+                continue;
+            }
 
             if (key.UnicodeChar == 0x00 &&
                 (key.ScanCode == 0x10 || key.ScanCode == 0x14)) {
@@ -250,6 +266,12 @@ boot_entry_t* gui_run(gui_state_t *state) {
                         full_redraw = browse_band_set(state) ? 0 : 1;
                     }
                 }
+                continue;
+            }
+
+            if (help_key) {
+                activate_power_action(state, POWER_HELP);
+                need_redraw = full_redraw = 1;
                 continue;
             }
 
@@ -357,9 +379,11 @@ boot_entry_t* gui_run(gui_state_t *state) {
             }
             else if (key.UnicodeChar == 0x0D) {
 
-                if (state->focus == FOCUS_POWER)
-                    state->action = VISOR_ACTION_SHUTDOWN + (int)state->power_sel;
-                state->running = 0;
+                if (state->focus == FOCUS_POWER &&
+                    !activate_power_action(state, state->power_sel))
+                    need_redraw = full_redraw = 1;
+                else
+                    state->running = 0;
             }
             else if (key.UnicodeChar == 0x00) {
                 int power_top = (state->power_position == POWER_POS_TOPLEFT ||
@@ -465,7 +489,7 @@ boot_entry_t* gui_run(gui_state_t *state) {
             }
         }
 
-        if (state->hotplug_poll && !state->editing &&
+        if (state->hotplug_poll && !state->editing && !state->help_open &&
             !state->page_anim && !state->hp_anim && !state->anim_active &&
             !cap_overlay_live(state)) {
             UINT64 now = efi_get_tick();

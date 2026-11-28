@@ -70,6 +70,8 @@ typedef struct cap_gif cap_gif;
 #define POWER_POS_BOTTOMLEFT   1
 #define POWER_POS_TOPRIGHT     2
 #define POWER_POS_TOPLEFT      3
+#define POWER_HELP            3
+#define POWER_ACTION_COUNT    4
 
 #define CLOCK_POS_TOPRIGHT     0
 #define CLOCK_POS_TOPLEFT      1
@@ -189,6 +191,7 @@ typedef struct gui_state {
     int   focus;
     int   prev_focus;
     UINTN power_sel;
+    int   help_open;
 
     INTN  anim_cur[9];
     INTN  anim_from[9];
@@ -204,7 +207,8 @@ typedef struct gui_state {
     INTN  prev_ul_y;
     INTN  prev_box_y0, prev_box_y1;
 
-    INTN  pwr_x[3], pwr_y[3], pwr_w[3], pwr_h[3];
+    INTN  pwr_x[POWER_ACTION_COUNT], pwr_y[POWER_ACTION_COUNT];
+    INTN  pwr_w[POWER_ACTION_COUNT], pwr_h[POWER_ACTION_COUNT];
     INTN  pwr_y0, pwr_y1;
 
     UINT32 *scene_cache;
@@ -285,7 +289,7 @@ typedef struct gui_state {
 
     color_t logo_tint;      int logo_tint_on;
     color_t os_icon_tint;   int os_icon_tint_on;
-    int     pwr_tint_on[3];
+    int     pwr_tint_on[POWER_ACTION_COUNT];
 
     int     show_clock;
     int     accent_clock;
