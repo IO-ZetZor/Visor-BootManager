@@ -7,7 +7,7 @@ post_install() {
   echo ":: Config schema at     /usr/share/visor/boot.conf.schema.json"
   echo "::"
   echo ":: Nothing on your ESP has been touched yet. To deploy, run:"
-  echo "::   visor install"
+  echo "::   visor install (use sudo visor install if the ESP requires it)"
   echo "::"
   echo ":: Or use the one-shot installer script to fetch the latest"
   echo ":: (even if you did not build the AUR package):"

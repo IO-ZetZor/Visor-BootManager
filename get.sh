@@ -63,4 +63,4 @@ else
     bash ./install.sh "$@"
 fi
 
-say "Done. You can re-run 'visor update' anytime to grab the latest version."
+say "Done. Use 'visor update' for the latest version, or 'sudo visor update' if the ESP requires it."

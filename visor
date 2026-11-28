@@ -77,6 +77,8 @@ Commands:
   doctor                        Check build/install dependencies
   help                          Show this help
 
+Run install or update explicitly with sudo when the ESP requires it.
+
 Update options:
   --esp PATH         ESP mount point to pass to install.sh
   --profile NAME     feature profile to pass to install.sh (default: reuse the
@@ -265,19 +267,6 @@ run_root() {
     fi
 }
 
-run_install() {
-    local script="$1"
-    shift
-    if [ "$(id -u)" -eq 0 ]; then
-        bash "$script" "$@"
-    elif command -v sudo >/dev/null 2>&1; then
-        say "Installing with sudo"
-        sudo bash "$script" "$@"
-    else
-        bash "$script" "$@"
-    fi
-}
-
 detect_esp() {
     if command -v bootctl >/dev/null 2>&1; then
         local p
@@ -305,6 +294,21 @@ resolve_esp() {
         return 0
     fi
     detect_esp
+}
+
+check_install_esp() {
+    local esp="$1" dest dir
+    [ -n "$esp" ] || die "Could not find the ESP. Re-run with: --esp /your/esp/mount"
+    [ -d "$esp" ] || die "ESP path does not exist or cannot be accessed: $esp"
+    dest="$esp/EFI/visor"
+    dir="$dest"
+    while [ ! -e "$dir" ] && [ ! -L "$dir" ]; do
+        dir="$(dirname -- "$dir")"
+    done
+    [ -d "$dir" ] || die "Install path is not a directory: $dir"
+    if [ ! -w "$dir" ] || [ ! -x "$dir" ]; then
+        die "No write permission for $dest. Re-run with sudo."
+    fi
 }
 
 valid_visor_entries() {
@@ -364,10 +368,8 @@ packaged_install() {
     local efi_src="$PKG_LIB_DIR/$efi_name"
     [ -f "$efi_src" ] || die "packaged EFI missing: $efi_src"
 
-    [ -z "$esp" ] && esp="$(detect_esp || true)"
-    [ -n "$esp" ] || die "Could not find the ESP. Re-run with: --esp /your/esp/mount"
-    [ -d "$esp" ] || die "ESP path does not exist: $esp"
-    [ -w "$esp" ] || die "No write permission on $esp. Re-run with sudo."
+    esp="$(resolve_esp "$esp" || true)"
+    check_install_esp "$esp"
 
     local dest="$esp/EFI/visor"
     say "Installing from packaged files into $dest"
@@ -562,14 +564,6 @@ cmd_build() {
     make --no-print-directory -C "$dir" "$@"
 }
 
-run_packaged_install() {
-    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-        say "Installing from the packaged files (re-running with sudo)"
-        exec sudo bash "$0" install --packaged "$@"
-    fi
-    packaged_install "$@"
-}
-
 cmd_install() {
     local dir=""
     local pass=()
@@ -582,7 +576,7 @@ cmd_install() {
     done
 
     if [ "$dir" = "@packaged@" ]; then
-        run_packaged_install "${pass[@]+"${pass[@]}"}"
+        packaged_install "${pass[@]+"${pass[@]}"}"
         return 0
     fi
 
@@ -591,7 +585,7 @@ cmd_install() {
         if [ -z "$dir" ]; then
             if packaged_available; then
                 say "No source tree found - installing from the packaged files"
-                run_packaged_install "${pass[@]+"${pass[@]}"}"
+                packaged_install "${pass[@]+"${pass[@]}"}"
                 return 0
             fi
             no_source_hint
@@ -600,7 +594,7 @@ cmd_install() {
     fi
     [ -f "$dir/install.sh" ] || { no_source_hint; die "install.sh not found in $dir"; }
     say "Installing Visor from $dir"
-    run_install "$dir/install.sh" "${pass[@]+"${pass[@]}"}"
+    bash "$dir/install.sh" "${pass[@]+"${pass[@]}"}"
 }
 
 cmd_clean() {
@@ -1715,10 +1709,13 @@ cmd_update() {
     [ -n "$repo" ] || die "repo URL is empty"
     [ -n "$source_dir" ] || die "source directory is empty"
 
+    esp="$(resolve_esp "$esp" || true)"
+    check_install_esp "$esp"
+    # install.sh runs from the source checkout, so pass an absolute ESP path.
+    esp="$(cd -- "$esp" && pwd -P)"
     ensure_source_for_update "$repo" "$branch" "$source_dir"
 
-    local install_args=(--no-boot-entry --no-sign --no-fs-drivers)
-    [ -n "$esp" ] && install_args+=(--esp "$esp")
+    local install_args=(--esp "$esp" --no-boot-entry --no-sign --no-fs-drivers)
     [ -n "$profile" ] && install_args+=(--profile "$profile")
     [ -n "$features" ] && install_args+=(--features "$features")
     [ "$boot_entry" -eq 1 ] && install_args+=(--boot-entry)
@@ -1726,7 +1723,7 @@ cmd_update() {
     [ "$force_config" -eq 1 ] && install_args+=(--force-config)
 
     say "Building and installing the updated Visor"
-    run_install "$source_dir/install.sh" "${install_args[@]}"
+    bash "$source_dir/install.sh" "${install_args[@]}"
     say "Visor is up to date"
 }
 

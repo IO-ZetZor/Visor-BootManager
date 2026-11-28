@@ -1878,6 +1878,16 @@ fi
 
 DEST="$ESP/$VISOR_DIR_REL"
 CONF="$DEST/boot.conf"
+if [ "$DRY_RUN" -eq 0 ]; then
+    install_dir="$DEST"
+    while [ ! -e "$install_dir" ] && [ ! -L "$install_dir" ]; do
+        install_dir="$(dirname -- "$install_dir")"
+    done
+    [ -d "$install_dir" ] || die "Install path is not a directory: $install_dir"
+    if [ ! -w "$install_dir" ] || [ ! -x "$install_dir" ]; then
+        die "No write permission for $DEST. Re-run with sudo."
+    fi
+fi
 kv "Architecture" "$ARCH"
 kv "Binary" "$EFI_NAME"
 kv "Install to" "$DEST"
@@ -1954,10 +1964,6 @@ if command -v objdump >/dev/null 2>&1; then
     if ! objdump -h "$EFI_NAME" 2>/dev/null | grep -q '\.text'; then
         die "$EFI_NAME looks malformed (no .text section) - refusing to install."
     fi
-fi
-
-if [ ! -w "$ESP" ] && [ "$DRY_RUN" -eq 0 ]; then
-    die "No write permission on $ESP. Re-run with sudo."
 fi
 
 SIGN_STATE="skipped"
