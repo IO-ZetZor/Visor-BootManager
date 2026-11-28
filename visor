@@ -1450,6 +1450,7 @@ PY
 cmd_status() {
     local source_dir=""
     local esp=""
+    local rc=0 unreadable
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -1492,41 +1493,50 @@ cmd_status() {
     if [ -n "$esp" ]; then
         local root="$esp/EFI/visor"
         printf 'ESP: %s\n' "$esp"
-        if [ ! -r "$esp" ] || [ ! -x "$esp" ]; then
+        if unreadable="$(unreadable_esp_dir "$esp")"; then
             printf 'Installed binary: unreadable\n'
+            printf 'Installed EFI version: Unreadable\n'
             printf 'Config: unreadable\n'
             printf 'Boot log: unreadable\n'
             printf 'UEFI entry: unknown (cannot read NVRAM)\n'
-            warn "cannot read ESP $esp (permission denied) - re-run with sudo"
+            warn "cannot read $unreadable (permission denied) - re-run with sudo"
+            return 1
+        elif [ ! -d "$esp" ]; then
+            printf 'Installed binary: unavailable\n'
+            printf 'Installed EFI version: Unavailable (ESP path not found)\n'
             return 1
         fi
         local installed_bin=""
-        for candidate in "$(host_efi_name)" visor_x64.efi visor_aa64.efi; do
-            if [ -f "$root/$candidate" ]; then installed_bin="$candidate"; break; fi
-        done
-        if [ -n "$installed_bin" ]; then
-            printf 'Installed binary: %s\n' "$root/$installed_bin"
-            if command -v sha256sum >/dev/null 2>&1; then
-                local s
-                s="$(sha256sum "$root/$installed_bin" 2>/dev/null | awk '{print $1}')"
-                [ -n "$s" ] && printf 'Installed sha256: %s\n' "$s"
-            fi
-        else
+        if ! installed_bin="$(installed_efi_path "$esp")"; then
             printf 'Installed binary: missing\n'
-        fi
-        if [ -n "$installed_bin" ]; then
+            printf 'Installed EFI version: Not installed\n'
+        elif [ ! -r "$installed_bin" ]; then
+            printf 'Installed binary: %s\n' "$installed_bin"
+            report_unreadable_efi_version 'Installed EFI version' "$installed_bin"
+            rc=1
+        else
+            local s
+            printf 'Installed binary: %s\n' "$installed_bin"
+            if command -v sha256sum >/dev/null 2>&1 &&
+               s="$(sha256sum -- "$installed_bin" 2>/dev/null | awk '{print $1}')" &&
+               [ -n "$s" ]; then
+                printf 'Installed sha256: %s\n' "$s"
+            fi
             local mblob mfields mprofile mnfeats mfeats mver
-            mblob="$(manifest_blob "$root/$installed_bin")"
-            if [ -n "$mblob" ]; then
-                mfields="$(manifest_fields "$mblob")"
+            mblob="$(manifest_blob "$installed_bin")"
+            mfields="$(manifest_fields "$mblob")"
+            report_manifest_version 'Installed EFI version' "$mblob" "$mfields"
+            if [ -n "$mfields" ]; then
                 mprofile="$(printf '%s' "$mfields" | cut -f1)"
                 mver="$(printf '%s' "$mfields" | cut -f2)"
                 mnfeats="$(printf '%s' "$mfields" | cut -f6)"
                 mfeats="$(printf '%s' "$mfields" | cut -f7)"
                 printf 'Profile:   %s (v%s, %s features)\n' "$mprofile" "$mver" "$mnfeats"
                 printf 'Features:  %s\n' "$mfeats"
-            else
+            elif [ -z "$mblob" ]; then
                 printf 'Profile:   legacy build (no embedded manifest - all features assumed)\n'
+            else
+                printf 'Profile:   unavailable (cannot read embedded manifest)\n'
             fi
         fi
         [ -f "$root/boot.conf" ] && printf 'Config: %s\n' "$root/boot.conf" || printf 'Config: missing\n'
@@ -1546,7 +1556,9 @@ cmd_status() {
         fi
     else
         printf 'ESP: unavailable\n'
+        report_installed_efi_version "" ""
     fi
+    return "$rc"
 }
 
 cmd_sign() {
