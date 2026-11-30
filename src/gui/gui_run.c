@@ -6,6 +6,42 @@ static void wipe16(CHAR16 *s, UINTN n) {
     while (n--) *p++ = 0;
 }
 
+static void move_menu_focus(gui_state_t *state, UINT16 scan) {
+    if (scan == SCAN_LEFT || scan == SCAN_RIGHT) {
+        int right = scan == SCAN_RIGHT;
+        if (state->power_icons && state->focus != FOCUS_ENTRIES) {
+            if (state->focus == FOCUS_POWER && right != power_on_right(state))
+                focus_power_action(state, POWER_HELP);
+            else if (state->focus == FOCUS_HELP && right == power_on_right(state))
+                state->focus = FOCUS_POWER;
+            return;
+        }
+
+        state->focus = FOCUS_ENTRIES;
+        if (!state->entry_count) return;
+        if (right)
+            state->selected = (state->selected + 1) % state->entry_count;
+        else
+            state->selected = state->selected ? state->selected - 1 : state->entry_count - 1;
+        return;
+    }
+
+    int up = scan == SCAN_UP;
+    int toward_power = up == power_on_top(state);
+    UINTN last = state->power_icons ? POWER_HELP - 1 : POWER_ACTION_COUNT - 1;
+    if (state->focus == FOCUS_ENTRIES) {
+        if (toward_power) focus_power_action(state, up ? last : 0);
+    } else if (state->focus == FOCUS_HELP) {
+        if (!toward_power) state->focus = FOCUS_ENTRIES;
+    } else if (up && state->power_sel > 0) {
+        state->power_sel--;
+    } else if (!up && state->power_sel < last) {
+        state->power_sel++;
+    } else if (!toward_power) {
+        state->focus = FOCUS_ENTRIES;
+    }
+}
+
 boot_entry_t* gui_run(gui_state_t *state) {
     EFI_STATUS status;
     EFI_INPUT_KEY key;
@@ -378,65 +414,19 @@ boot_entry_t* gui_run(gui_state_t *state) {
                 state->running = 0;
             }
             else if (key.UnicodeChar == 0x0D) {
-
-                if (state->focus == FOCUS_POWER &&
-                    !activate_power_action(state, state->power_sel))
+                int power = focused_power_action(state);
+                if (power >= 0 && !activate_power_action(state, (UINTN)power))
                     need_redraw = full_redraw = 1;
                 else
                     state->running = 0;
             }
             else if (key.UnicodeChar == 0x00) {
-                int power_top = (state->power_position == POWER_POS_TOPLEFT ||
-                                 state->power_position == POWER_POS_TOPRIGHT);
                 switch (key.ScanCode) {
-                    case 0x04:
-                        state->focus = FOCUS_ENTRIES;
-                        if (state->entry_count) {
-                            if (state->selected > 0) state->selected--;
-                            else state->selected = state->entry_count - 1;
-                        }
-                        need_redraw = 1;
-                        break;
-                    case 0x03:
-                        state->focus = FOCUS_ENTRIES;
-                        if (state->entry_count) {
-                            if (state->selected + 1 < state->entry_count) state->selected++;
-                            else state->selected = 0;
-                        }
-                        need_redraw = 1;
-                        break;
-                    case 0x02:
-                        if (power_top) {
-                            if (state->focus == FOCUS_POWER) {
-                                if (state->power_sel < POWER_ACTION_COUNT - 1)
-                                    state->power_sel++;
-                                else
-                                    state->focus = FOCUS_ENTRIES;
-                            }
-                        } else {
-                            if (state->focus == FOCUS_ENTRIES) {
-                                state->focus = FOCUS_POWER;
-                                state->power_sel = 0;
-                            } else if (state->power_sel < POWER_ACTION_COUNT - 1) {
-                                state->power_sel++;
-                            }
-                        }
-                        need_redraw = 1;
-                        break;
-                    case 0x01:
-                        if (power_top) {
-                            if (state->focus == FOCUS_ENTRIES) {
-                                state->focus = FOCUS_POWER;
-                                state->power_sel = POWER_ACTION_COUNT - 1;
-                            } else if (state->power_sel > 0) {
-                                state->power_sel--;
-                            }
-                        } else {
-                            if (state->focus == FOCUS_POWER) {
-                                if (state->power_sel > 0) state->power_sel--;
-                                else state->focus = FOCUS_ENTRIES;
-                            }
-                        }
+                    case SCAN_LEFT:
+                    case SCAN_RIGHT:
+                    case SCAN_UP:
+                    case SCAN_DOWN:
+                        move_menu_focus(state, key.ScanCode);
                         need_redraw = 1;
                         break;
                     case 0x17:

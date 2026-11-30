@@ -287,7 +287,7 @@ static INTN clock_key(gui_state_t *state, EFI_TIME *t) {
     return key;
 }
 
-static int clock_layout(gui_state_t *state, EFI_TIME *t,
+static int clock_layout(gui_state_t *state, EFI_TIME *t, int menu,
                         CHAR16 *time_buf, CHAR16 *date_buf,
                         INTN *out_x, INTN *out_y, INTN *out_w, INTN *out_h,
                         INTN *time_x, INTN *date_x, INTN *date_y) {
@@ -330,6 +330,20 @@ static int clock_layout(gui_state_t *state, EFI_TIME *t,
     if (x < (INTN)margin) x = (INTN)margin;
     if (y < 0) y = 0;
 
+    if (menu && state->power_icons) {
+        INTN hx = state->pwr_x[POWER_HELP], hy = state->pwr_y[POWER_HELP];
+        INTN hw = state->pwr_w[POWER_HELP], hh = state->pwr_h[POWER_HELP];
+        INTN gap = (state->clock_blur ? (INTN)(px / 2) : 2) + 14;
+        if (x < hx + hw + gap && x + (INTN)bw > hx - gap &&
+            y < hy + hh + gap && y + (INTN)bh > hy - gap) {
+            INTN new_x = power_on_right(state) ? hx + hw + gap : hx - gap - (INTN)bw;
+            if (new_x >= (INTN)margin && new_x + (INTN)bw <= (INTN)state->screen_width - (INTN)margin)
+                x = new_x;
+            else
+                y = power_on_top(state) ? hy + hh + gap : hy - gap - (INTN)bh;
+        }
+    }
+
     if (!bottom && pos != CLOCK_POS_CENTER) {
         INTN hx, hy, hw, hh;
         if (header_box(state, &hx, &hy, &hw, &hh)) {
@@ -357,13 +371,12 @@ int draw_clock_ex(gui_state_t *state, int frost) {
 
     CHAR16 time_buf[24], date_buf[48];
     INTN x, y, w, h, tx, dx, dy;
-    if (!clock_layout(state, &t, time_buf, date_buf, &x, &y, &w, &h, &tx, &dx, &dy))
+    if (!clock_layout(state, &t, frost, time_buf, date_buf, &x, &y, &w, &h, &tx, &dx, &dy))
         return 0;
 
     UINTN px = clock_px(state);
     UINTN dpx = clock_date_px(px);
     int backing = frost && state->clock_blur;
-
     if (backing) {
         INTN pad = (INTN)(px / 2);
         draw_frost(state, x - pad, y - pad / 2, w + pad * 2, h + pad, 255);

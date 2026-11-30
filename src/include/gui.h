@@ -89,6 +89,7 @@ typedef struct cap_gif cap_gif;
 
 #define FOCUS_ENTRIES  0
 #define FOCUS_POWER    1
+#define FOCUS_HELP     2
 
 #define DEPLOY_CURRENT  0
 #define DEPLOY_ROLLBACK 1
@@ -204,8 +205,8 @@ typedef struct gui_state {
 
     INTN  band_y[4], band_h[4];
     int   band_n;
-    INTN  prev_ul_y;
-    INTN  prev_box_y0, prev_box_y1;
+    INTN  selection_y0[2], selection_y1[2];
+    int   selection_band_n;
 
     INTN  pwr_x[POWER_ACTION_COUNT], pwr_y[POWER_ACTION_COUNT];
     INTN  pwr_w[POWER_ACTION_COUNT], pwr_h[POWER_ACTION_COUNT];

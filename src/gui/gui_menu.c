@@ -394,6 +394,82 @@ static void draw_hp_scan_overlay(gui_state_t *state) {
     draw_text_centered_px(state, msg, bx, (UINTN)bw, by + 14, COLOR_WHITE, th);
 }
 
+typedef struct { INTN lo, hi; } menu_band_t;
+
+static void add_selection_band(gui_state_t *state, const INTN *pose, INTN ul_th) {
+    if (pose[A_ULW] <= 0) return;
+
+    INTN lo = pose[A_ULY], hi = lo + ul_th;
+    if (state->blur) {
+        if (pose[A_BOXY] < lo) lo = pose[A_BOXY];
+        INTN box_end = pose[A_BOXY] + pose[A_BOXH];
+        if (box_end > hi) hi = box_end;
+    }
+
+    int i = state->selection_band_n++;
+    state->selection_y0[i] = lo - 6;
+    state->selection_y1[i] = hi + 6;
+}
+
+static void update_menu_bands(gui_state_t *state, menu_band_t bands[7], int n,
+                              INTN ul_th, int page_fade) {
+    /* Row, center info and power bands, plus up to two endpoints per frame. */
+    if (state->focus != FOCUS_ENTRIES || state->prev_focus != FOCUS_ENTRIES)
+        bands[n++] = (menu_band_t){ state->pwr_y0 - 6, state->pwr_y1 + 6 };
+
+    for (int i = 0; i < state->selection_band_n; i++)
+        bands[n++] = (menu_band_t){ state->selection_y0[i], state->selection_y1[i] };
+
+    state->selection_band_n = 0;
+    if (!page_fade) {
+        add_selection_band(state, state->anim_cur, ul_th);
+        if (state->anim_cross) add_selection_band(state, state->anim_to, ul_th);
+    }
+    for (int i = 0; i < state->selection_band_n; i++)
+        bands[n++] = (menu_band_t){ state->selection_y0[i], state->selection_y1[i] };
+
+    if (state->browse) return;
+    for (int i = 1; i < n; i++) {
+        menu_band_t band = bands[i];
+        int j = i;
+        while (j > 0 && bands[j - 1].lo > band.lo) {
+            bands[j] = bands[j - 1];
+            j--;
+        }
+        bands[j] = band;
+    }
+
+    int merged = 0;
+    for (int i = 0; i < n; i++) {
+        if (merged && bands[i].lo <= bands[merged - 1].hi + 2) {
+            if (bands[i].hi > bands[merged - 1].hi)
+                bands[merged - 1].hi = bands[i].hi;
+        } else {
+            bands[merged++] = bands[i];
+        }
+    }
+    if (merged > 4) {
+        bands[0].hi = bands[merged - 1].hi;
+        merged = 1;
+    }
+    state->band_n = merged;
+    for (int i = 0; i < merged; i++) {
+        state->band_y[i] = bands[i].lo;
+        state->band_h[i] = bands[i].hi - bands[i].lo;
+    }
+}
+
+static void draw_selection(gui_state_t *state, const INTN *pose, INTN ul_th, INTN alpha) {
+    if (pose[A_ULW] <= 0 || alpha <= 0) return;
+    if (state->blur)
+        draw_frost(state, pose[A_BOXX], pose[A_BOXY], pose[A_BOXW], pose[A_BOXH], alpha);
+
+    INTN radius = ul_th / 2;
+    if (radius > 2) radius = 2;
+    fill_round_rect(state, pose[A_ULX], pose[A_ULY], pose[A_ULW], ul_th, radius,
+                    state->underline_color, (UINT8)(230 * alpha / 255));
+}
+
 void gui_draw_menu(gui_state_t *state, int partial) {
 
     layout_power(state);
@@ -438,25 +514,11 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         state->clock_drawn = 0;
     }
 
-    if (state->entry_count == 0) {
-        CHAR16 msg[] = L"No boot entries found";
-        UINTN msg_px = default_aux_text_px(state);
-        draw_text_centered_px(state, msg, 0, state->screen_width,
-                              (INTN)state->screen_height / 2, state->fg_color, msg_px);
-        if (!building && state->scene_valid)
-            scene_restore_band(state, state->pwr_y0 - 6,
-                               state->pwr_y1 - state->pwr_y0 + 12);
-        if (state->browse)
-            draw_browse_panel(state, state->name_size ? state->name_size : default_name_px(state));
-        draw_power_actions(state, state->focus == FOCUS_POWER ? (int)state->power_sel : -1, 1);
-        return;
-    }
-
     UINTN is      = menu_icon_size(state, NULL, default_icon_size(state));
     UINTN isp     = state->icon_spacing ? state->icon_spacing : default_icon_spacing(state, is);
 
     UINTN per_page = state->per_page ? state->per_page : 3;
-    UINTN page = state->selected / per_page;
+    UINTN page = state->entry_count ? state->selected / per_page : 0;
     UINTN page_start = page * per_page;
     UINTN page_n = state->entry_count - page_start;
     if (page_n > per_page) page_n = per_page;
@@ -519,11 +581,24 @@ void gui_draw_menu(gui_state_t *state, int partial) {
     INTN ecard_top = sel_top - pad;
     INTN ecard_bot = (INTN)name_y + (INTN)name_px + pad / 2;
 
-    INTN tgt[9];
+    menu_band_t bands[7] = {
+        { (INTN)row_top - pad - 2, (INTN)(name_y + name_px + pad) + 2 },
+    };
+    int band_count = 1;
+    if (!state->entry_count) {
+        INTN mid = (INTN)state->screen_height / 2;
+        INTN msg_px = (INTN)default_aux_text_px(state);
+        if (mid < bands[0].lo) bands[0].lo = mid;
+        if (mid + msg_px + 4 > bands[0].hi) bands[0].hi = mid + msg_px + 4;
+    }
+    if (ci_active && state->entry_count)
+        bands[band_count++] = (menu_band_t){ ci_band_lo, ci_band_hi };
+
+    int pfocus = focused_power_action(state);
+    INTN tgt[9] = {0};
     tgt[A_CARDX] = sel_left;
-    tgt[A_CARDA] = (state->focus == FOCUS_ENTRIES) ? 38 : 0;
-    if (state->focus == FOCUS_POWER) {
-        UINTN ps = state->power_sel;
+    if (pfocus >= 0 && (state->entry_count || state->power_icons)) {
+        UINTN ps = (UINTN)pfocus;
         tgt[A_ULX] = state->pwr_x[ps];
         tgt[A_ULY] = state->pwr_y[ps] + state->pwr_h[ps] + 4;
         tgt[A_ULW] = state->pwr_w[ps];
@@ -532,7 +607,8 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         tgt[A_BOXY] = state->pwr_y[ps] - bpad;
         tgt[A_BOXW] = state->pwr_w[ps] + 2 * bpad;
         tgt[A_BOXH] = state->pwr_h[ps] + 2 * bpad;
-    } else {
+    } else if (state->entry_count) {
+        tgt[A_CARDA] = 38;
         tgt[A_ULX] = sel_left + (INTN)sel_ei / 2 - (INTN)ul_len / 2;
         tgt[A_ULY] = (INTN)ul_y;
         tgt[A_ULW] = (INTN)ul_len;
@@ -552,7 +628,10 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         state->anim_cross = 0;
     }
 
-    if (animate && !first && page != state->prev_page && !state->page_anim) {
+    if (!state->entry_count || pfocus >= 0) state->page_anim = 0;
+    if (animate && !first && pfocus < 0 && state->entry_count &&
+        state->prev_page * per_page < state->entry_count &&
+        page != state->prev_page && !state->page_anim) {
         state->page_anim = 1;
         state->page_frame = 0;
         state->page_old = state->prev_page;
@@ -566,16 +645,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         INTN fin = ease_alpha(state->page_frame, N); if (fin > 255) fin = 255;
         INTN fout = 255 - fin;
 
-        if (!state->browse) {
-            state->band_n = 1;
-            state->band_y[0] = (INTN)row_top - pad - 2;
-            state->band_h[0] = (INTN)(name_y + name_px + pad) + 2 - state->band_y[0];
-            if (state->center_info) {
-                state->band_y[1] = ci_band_lo;
-                state->band_h[1] = ci_band_hi - ci_band_lo;
-                state->band_n = 2;
-            }
-        }
+        update_menu_bands(state, bands, band_count, (INTN)ul_th, 1);
 
         UINTN old_start = state->page_old * per_page;
         UINTN old_n = state->entry_count - old_start;
@@ -600,9 +670,6 @@ void gui_draw_menu(gui_state_t *state, int partial) {
                 state->anim_cur[k] = state->anim_from[k] = state->anim_to[k] = tgt[k];
             state->anim_active = 0;
             state->anim_cross = 0;
-            state->prev_ul_y   = state->anim_cur[A_ULY];
-            state->prev_box_y0 = state->anim_cur[A_BOXY] - 6;
-            state->prev_box_y1 = state->anim_cur[A_BOXY] + state->anim_cur[A_BOXH] + 6;
             state->prev_page = page;
             state->prev_selected = state->selected;
         }
@@ -617,17 +684,29 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         state->anim_cross = 0;
     } else {
         int changed = 0;
-        for (int k = 0; k < 9; k++) if (tgt[k] != state->anim_to[k]) changed = 1;
+        int reverse = state->anim_cross;
+        for (int k = 0; k < 9; k++) {
+            if (tgt[k] != state->anim_to[k]) changed = 1;
+            if (tgt[k] != state->anim_from[k]) reverse = 0;
+        }
         if (changed) {
             if (animate) {
+                /* Keep both endpoints in place when reversing a fade. */
+                int from_target = reverse || (state->anim_cross && state->anim_frame * 2 >= N);
+                int cross_help = state->focus != state->prev_focus &&
+                                 (state->focus == FOCUS_HELP || state->prev_focus == FOCUS_HELP);
+                int cross_power = (state->focus == FOCUS_ENTRIES) !=
+                                  (state->prev_focus == FOCUS_ENTRIES);
+                int cross_empty = (tgt[A_ULW] == 0) != (state->anim_to[A_ULW] == 0);
+                state->anim_cross = state->anim_cross || cross_help || cross_empty ||
+                                    (state->blur && cross_power);
                 for (int k = 0; k < 9; k++) {
+                    if (from_target) state->anim_cur[k] = state->anim_to[k];
                     state->anim_from[k] = state->anim_cur[k];
                     state->anim_to[k]   = tgt[k];
                 }
-                state->anim_frame  = 0;
+                state->anim_frame = reverse ? N - state->anim_frame : 0;
                 state->anim_active = 1;
-                int zc = ((state->focus == FOCUS_POWER) != (state->prev_focus == FOCUS_POWER));
-                state->anim_cross = state->blur ? zc : 0;
             } else {
                 for (int k = 0; k < 9; k++)
                     state->anim_cur[k] = state->anim_from[k] = state->anim_to[k] = tgt[k];
@@ -655,90 +734,19 @@ void gui_draw_menu(gui_state_t *state, int partial) {
     INTN fin = cross ? ease_alpha(state->anim_frame, N) : 255;
     INTN fout = 255 - fin;
 
-    INTN ilo[6], ihi[6]; int ni = 0;
-    ilo[ni] = (INTN)row_top - pad - 2;
-    ihi[ni] = (INTN)(name_y + name_px + pad) + 2; ni++;
-    if (ci_active) {
-        ilo[ni] = ci_band_lo; ihi[ni] = ci_band_hi; ni++;
-    }
+    update_menu_bands(state, bands, band_count, (INTN)ul_th, 0);
 
-    if (cross) {
-        ilo[ni] = state->anim_from[A_BOXY] - 6;
-        ihi[ni] = state->anim_from[A_BOXY] + state->anim_from[A_BOXH] + 6; ni++;
-        ilo[ni] = state->anim_to[A_BOXY] - 6;
-        ihi[ni] = state->anim_to[A_BOXY] + state->anim_to[A_BOXH] + 6; ni++;
-    } else {
-        if (state->blur) {
-            INTN cb0 = state->anim_cur[A_BOXY] - 6;
-            INTN cb1 = state->anim_cur[A_BOXY] + state->anim_cur[A_BOXH] + 6;
-            if (state->prev_box_y0 < cb0) cb0 = state->prev_box_y0;
-            if (state->prev_box_y1 > cb1) cb1 = state->prev_box_y1;
-            ilo[ni] = cb0; ihi[ni] = cb1; ni++;
-        }
-        INTN uy = state->anim_cur[A_ULY];
-        INTN ulo = (uy < state->prev_ul_y) ? uy : state->prev_ul_y;
-        INTN uhi = (uy > state->prev_ul_y) ? uy : state->prev_ul_y;
-        ilo[ni] = ulo - 4; ihi[ni] = uhi + (INTN)ul_th + 6; ni++;
-        if (state->focus == FOCUS_POWER || state->prev_focus == FOCUS_POWER) {
-            ilo[ni] = state->pwr_y0 - 6; ihi[ni] = state->pwr_y1 + 6; ni++;
-        }
-    }
-
-    state->prev_ul_y = state->anim_cur[A_ULY];
-    state->prev_box_y0 = state->anim_cur[A_BOXY] - 6;
-    state->prev_box_y1 = state->anim_cur[A_BOXY] + state->anim_cur[A_BOXH] + 6;
-
-    for (int a = 0; a < ni; a++)
-        for (int b = a + 1; b < ni; b++)
-            if (ilo[b] < ilo[a]) { INTN t0 = ilo[a]; ilo[a] = ilo[b]; ilo[b] = t0;
-                                   INTN t1 = ihi[a]; ihi[a] = ihi[b]; ihi[b] = t1; }
-    INTN bl[6], bh[6]; int nb = 0;
-    for (int a = 0; a < ni; a++) {
-        if (nb && ilo[a] <= bh[nb - 1] + 2) {
-            if (ihi[a] > bh[nb - 1]) bh[nb - 1] = ihi[a];
-        } else { bl[nb] = ilo[a]; bh[nb] = ihi[a]; nb++; }
-    }
-    if (nb > 4) { bh[0] = bh[nb - 1]; nb = 1; }
-    if (!state->browse) {
-        state->band_n = nb;
-        for (int a = 0; a < nb; a++) { state->band_y[a] = bl[a]; state->band_h[a] = bh[a] - bl[a]; }
-    }
-
-    int pfocus = (state->focus == FOCUS_POWER) ? (int)state->power_sel : -1;
-
-    UINTN ul_rad = ul_th / 2; if (ul_rad > 2) ul_rad = 2;
-    if (state->blur) {
-        if (cross) {
-            draw_frost(state, state->anim_from[A_BOXX], state->anim_from[A_BOXY],
-                       state->anim_from[A_BOXW], state->anim_from[A_BOXH], fout);
-            draw_frost(state, state->anim_to[A_BOXX], state->anim_to[A_BOXY],
-                       state->anim_to[A_BOXW], state->anim_to[A_BOXH], fin);
-            fill_round_rect(state, state->anim_from[A_ULX], state->anim_from[A_ULY],
-                            state->anim_from[A_ULW], (INTN)ul_th, (INTN)ul_rad,
-                            state->underline_color, (UINT8)(230 * fout / 255));
-            fill_round_rect(state, state->anim_to[A_ULX], state->anim_to[A_ULY],
-                            state->anim_to[A_ULW], (INTN)ul_th, (INTN)ul_rad,
-                            state->underline_color, (UINT8)(230 * fin / 255));
-        } else {
-            draw_frost(state, state->anim_cur[A_BOXX], state->anim_cur[A_BOXY],
-                       state->anim_cur[A_BOXW], state->anim_cur[A_BOXH], 255);
-            fill_round_rect(state, state->anim_cur[A_ULX], state->anim_cur[A_ULY],
-                            state->anim_cur[A_ULW], (INTN)ul_th, (INTN)ul_rad,
-                            state->underline_color, 230);
-        }
-    } else {
+    if (!state->blur && state->entry_count) {
         INTN carda = state->anim_cur[A_CARDA];
-        if (carda > 0) {
-            INTN cx = state->anim_cur[A_CARDX];
-            fill_round_rect(state, cx - pad, ecard_top,
+        if (cross) carda = (carda * fout + state->anim_to[A_CARDA] * fin) / 255;
+        if (carda > 0)
+            fill_round_rect(state, state->anim_cur[A_CARDX] - pad, ecard_top,
                             sel_ei + 2 * pad, ecard_bot - ecard_top,
                             state->box_radius ? (INTN)state->box_radius : 14,
                             COLOR_WHITE, (UINT8)carda);
-        }
-        fill_round_rect(state, state->anim_cur[A_ULX], state->anim_cur[A_ULY],
-                        state->anim_cur[A_ULW], (INTN)ul_th, (INTN)ul_rad,
-                        state->underline_color, 230);
     }
+    draw_selection(state, state->anim_cur, (INTN)ul_th, cross ? fout : 255);
+    if (cross) draw_selection(state, state->anim_to, (INTN)ul_th, fin);
 
     INTN hp_off = 0, hp_a = 255, hp_pm = 1000;
     if (state->hp_anim) {
@@ -826,6 +834,11 @@ void gui_draw_menu(gui_state_t *state, int partial) {
 
     draw_power_actions(state, pfocus, 1);
 
+    if (!state->entry_count)
+        draw_text_centered_px(state, L"No boot entries found", 0, state->screen_width,
+                              (INTN)state->screen_height / 2, state->fg_color,
+                              default_aux_text_px(state));
+
     if (ci_active && state->entry_count > 0) {
         boot_entry_t *se = ci_e;
         INTN vm = 255, xp = 1000;
@@ -853,19 +866,26 @@ void gui_draw_menu(gui_state_t *state, int partial) {
 
     if (partial) return;
 
-    if (state->timeout_active && state->timeout > 0 && !state->browse) {
+    if (state->entry_count && state->timeout_active && state->timeout > 0 && !state->browse) {
         UINT64 elapsed = efi_get_tick() - state->timeout_start;
         INTN remaining = state->timeout - (INTN)(elapsed / 1000);
         if (remaining > 0) {
             CHAR16 buf[40];
             SPrint(buf, sizeof(buf), L"Booting in %ds", (int)remaining);
             UINTN countdown_px = default_aux_text_px(state);
-            UINTN cw = text_width_px(buf, countdown_px);
-            INTN cx = (state->power_position == POWER_POS_BOTTOMLEFT)
-                      ? (INTN)state->screen_width - 30 - (INTN)cw : 30;
-            draw_text_px(state, buf, cx,
-                         (INTN)state->screen_height - 30 - (INTN)countdown_px,
-                         state->fg_color, countdown_px);
+            INTN cw = (INTN)text_width_px(buf, countdown_px);
+            int right = state->power_position == POWER_POS_BOTTOMLEFT;
+            INTN cx = right ? (INTN)state->screen_width - 30 - cw : 30;
+            INTN cy = (INTN)state->screen_height - 30 - (INTN)countdown_px;
+            if (state->power_icons && !power_on_top(state)) {
+                INTN help_x = state->pwr_x[POWER_HELP];
+                cx = right ? help_x - 14 - cw : help_x + state->pwr_w[POWER_HELP] + 14;
+                if (state->clock_drawn && cx < state->clock_x + state->clock_w &&
+                    cx + cw > state->clock_x && cy < state->clock_y + state->clock_h &&
+                    cy + (INTN)countdown_px > state->clock_y)
+                    cy = state->clock_y - (INTN)countdown_px - 8;
+            }
+            draw_text_px(state, buf, cx, cy, state->fg_color, countdown_px);
         }
     }
 }

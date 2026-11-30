@@ -154,6 +154,30 @@ anim_t* gui_load_anim(CHAR16 *path, icon_t **first_out, UINTN sw, UINTN sh);
 int entry_own_color(gui_state_t *state, boot_entry_t *e, color_t *out);
 int gui_draw_background(gui_state_t *state);
 int anim_tick(gui_state_t *state);
+static inline int power_on_right(const gui_state_t *state) {
+    return state->power_position == POWER_POS_BOTTOMRIGHT ||
+           state->power_position == POWER_POS_TOPRIGHT;
+}
+
+static inline int power_on_top(const gui_state_t *state) {
+    return state->power_position == POWER_POS_TOPLEFT ||
+           state->power_position == POWER_POS_TOPRIGHT;
+}
+
+static inline int focused_power_action(const gui_state_t *state) {
+    if (state->focus == FOCUS_HELP) return POWER_HELP;
+    return state->focus == FOCUS_POWER ? (int)state->power_sel : -1;
+}
+
+static inline void focus_power_action(gui_state_t *state, UINTN index) {
+    if (index == POWER_HELP && state->power_icons) {
+        state->focus = FOCUS_HELP;
+    } else {
+        state->focus = FOCUS_POWER;
+        state->power_sel = index;
+    }
+}
+
 void layout_power(gui_state_t *state);
 void draw_power_actions(gui_state_t *state, int focus_idx, int live);
 int activate_power_action(gui_state_t *state, UINTN index);

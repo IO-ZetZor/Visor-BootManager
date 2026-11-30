@@ -283,9 +283,8 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
                 if (state->pwr_w[i] <= 0) continue;
                 if (point_in(state->cursor_x, state->cursor_y,
                              state->pwr_x[i], state->pwr_y[i], state->pwr_w[i], state->pwr_h[i])) {
-                    if (state->focus != FOCUS_POWER || state->power_sel != i) {
-                        state->focus = FOCUS_POWER;
-                        state->power_sel = i;
+                    if (focused_power_action(state) != (int)i) {
+                        focus_power_action(state, i);
                         *menu_redraw = 1;
                     }
                     break;
@@ -309,6 +308,7 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
             if (state->pwr_w[i] <= 0) continue;
             if (point_in(state->cursor_x, state->cursor_y,
                          state->pwr_x[i], state->pwr_y[i], state->pwr_w[i], state->pwr_h[i])) {
+                focus_power_action(state, i);
                 *menu_redraw = 1;
                 return activate_power_action(state, i);
             }

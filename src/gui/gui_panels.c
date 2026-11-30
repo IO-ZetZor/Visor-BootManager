@@ -18,6 +18,10 @@ int activate_power_action(gui_state_t *state, UINTN index) {
     return 1;
 }
 
+static int power_action_uses_icon(gui_state_t *state, UINTN index, icon_t *icon) {
+    return state->power_icons && (icon || index == POWER_HELP);
+}
+
 void layout_power(gui_state_t *state) {
     UINTN th      = default_power_px(state);
     UINTN line_h  = th + 18;
@@ -28,11 +32,12 @@ void layout_power(gui_state_t *state) {
     };
     UINTN isz       = state->power_icon_size ? state->power_icon_size
                                              : default_power_icon_size(state);
+    UINTN column_count = state->power_icons ? POWER_HELP : POWER_ACTION_COUNT;
     UINTN icon_count = 0;
-    for (UINTN i = 0; i < POWER_ACTION_COUNT; i++)
-        if (state->power_icons && icon[i]) icon_count++;
+    for (UINTN i = 0; i < column_count; i++)
+        if (power_action_uses_icon(state, i, icon[i])) icon_count++;
     if (icon_count) {
-        UINTN reserved = 2 * margin + (POWER_ACTION_COUNT - icon_count) * line_h
+        UINTN reserved = 2 * margin + (column_count - icon_count) * line_h
                        + icon_count * 16;
         if (state->screen_height > reserved) {
             UINTN max_icon = (state->screen_height - reserved) / icon_count;
@@ -41,33 +46,42 @@ void layout_power(gui_state_t *state) {
     }
     UINTN icon_line = isz + 16;
 
-    UINTN block_h = icon_count * icon_line + (POWER_ACTION_COUNT - icon_count) * line_h;
+    UINTN block_h = icon_count * icon_line + (column_count - icon_count) * line_h;
 
-    int right_side = (state->power_position == POWER_POS_BOTTOMRIGHT ||
-                      state->power_position == POWER_POS_TOPRIGHT);
-    int top_side   = (state->power_position == POWER_POS_TOPRIGHT ||
-                      state->power_position == POWER_POS_TOPLEFT);
+    int right_side = power_on_right(state);
+    int top_side   = power_on_top(state);
+    INTN right = (INTN)state->screen_width - (INTN)margin;
+    INTN bottom = (INTN)state->screen_height - (INTN)margin;
 
-    INTN top = top_side ? (INTN)margin
-                        : (INTN)state->screen_height - (INTN)margin - (INTN)block_h;
+    INTN top = top_side ? (INTN)margin : bottom - (INTN)block_h;
     INTN y = top;
 
-    for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
-        if (state->power_icons && icon[i]) {
-            INTN x = right_side ? (INTN)(state->screen_width - margin - isz) : (INTN)margin;
+    for (UINTN i = 0; i < column_count; i++) {
+        if (power_action_uses_icon(state, i, icon[i])) {
+            INTN x = right_side ? right - (INTN)isz : (INTN)margin;
             state->pwr_x[i] = x; state->pwr_y[i] = y;
             state->pwr_w[i] = (INTN)isz; state->pwr_h[i] = (INTN)isz;
             y += icon_line;
         } else {
             UINTN tw = text_width_px(POWER_ACTIONS[i].label, th) + th / 5;
-            INTN  x  = right_side ? (INTN)(state->screen_width - margin - tw) : (INTN)margin;
+            INTN  x  = right_side ? right - (INTN)tw : (INTN)margin;
             state->pwr_x[i] = x; state->pwr_y[i] = y;
             state->pwr_w[i] = (INTN)tw; state->pwr_h[i] = (INTN)th;
             y += line_h;
         }
     }
     state->pwr_y0 = top;
-    state->pwr_y1 = top + (INTN)block_h;
+    state->pwr_y1 = y;
+
+    if (state->power_icons) {
+        INTN help_y = top_side ? (INTN)margin : bottom - (INTN)icon_line;
+        state->pwr_x[POWER_HELP] = right_side ? (INTN)margin : right - (INTN)isz;
+        state->pwr_y[POWER_HELP] = help_y;
+        state->pwr_w[POWER_HELP] = state->pwr_h[POWER_HELP] = (INTN)isz;
+        if (help_y < state->pwr_y0) state->pwr_y0 = help_y;
+        if (help_y + (INTN)icon_line > state->pwr_y1)
+            state->pwr_y1 = help_y + (INTN)icon_line;
+    }
 }
 
 void draw_power_actions(gui_state_t *state, int focus_idx, int live) {
@@ -85,9 +99,13 @@ void draw_power_actions(gui_state_t *state, int focus_idx, int live) {
 
     for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
         int focused = ((int)i == focus_idx);
-        if (state->power_icons && icon[i]) {
+        if (power_action_uses_icon(state, i, icon[i])) {
             if (live && !(focused && state->blur)) continue;
-            if (state->pwr_tint_on[i])
+            if (i == POWER_HELP) {
+                UINTN size = (UINTN)state->pwr_w[i];
+                draw_text_centered_px(state, L"?", state->pwr_x[i], size,
+                                      state->pwr_y[i], key_color[i], size - size / 4);
+            } else if (state->pwr_tint_on[i])
                 draw_image_tinted_a(state, icon[i], state->pwr_x[i], state->pwr_y[i],
                                     (UINTN)state->pwr_w[i], key_color[i], 255);
             else
@@ -111,11 +129,14 @@ void draw_help_overlay(gui_state_t *state) {
     boot_entry_t *entry = entry_at(state, state->selected);
     int panel_open = state->version_mode || state->snap_mode;
     int has_panels = entry && (entry->deploy_count > 1 || entry->snap_count > 0);
+    int help_navigation = state->power_icons && !panel_open;
     const key_hint_t rows[] = {
         { L"V", has_panels ? L"Cycle available panels" : L"No alternate panels" },
-        { entry ? L"Left / Right" : NULL,
+        { entry || help_navigation ? L"Left / Right" : NULL,
           state->snap_mode ? L"Select a snapshot" : state->version_mode
-                       ? L"Select a deployment" : L"Select a boot entry" },
+          ? L"Select a deployment" : !help_navigation ? L"Select a boot entry"
+          : entry && state->focus == FOCUS_ENTRIES ? L"Select entry / switch power and Help"
+          : L"Switch between power and Help" },
         { entry && !panel_open ? L"1-9" : NULL, L"Boot entry by number" },
         { L"Enter", L"Boot / activate selection" },
         { entry && !panel_open && state->editor_enabled ? L"E" : NULL, L"Edit selected entry" },

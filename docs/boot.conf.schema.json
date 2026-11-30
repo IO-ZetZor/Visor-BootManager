@@ -911,7 +911,7 @@
     "power_icons": {
       "x-feature": "gui",
       "x-group": "power",
-      "description": "Show the power action icons.",
+      "description": "Show the power action icons and place the built-in ? icon for Help in the opposite corner on the same edge.",
       "$ref": "#/$defs/bool"
     },
     "power_position": {

@@ -423,8 +423,9 @@ quiet=0
 #animation=1
 
 # Selection animation speed, 1 (slow) .. 10 (fast). Default 8. Switching
-# between an entry and a power action cross-fades; moving within a row/column
-# slides. Same speed for both. Ignored when animation=0.
+# between the power column and the Help icon cross-fades. With blur enabled,
+# switching between a boot entry and a power action also cross-fades.
+# Moving within a row/column slides. Ignored when animation=0.
 #anim_speed=8
 
 # Full-screen fade speed for menu fade-in and boot/power fade-out, 1 (slow) ..
@@ -460,7 +461,7 @@ quiet=0
 # Which corner the three actions are stacked in:
 #   bottomright (default) | bottomleft | topright | topleft
 #power_position=bottomright
-# The Help item next to the power actions lists the menu shortcuts.
+# The Help item lists the menu shortcuts.
 # Press H or ? to open it, and Esc to return to the menu.
 # Color of each action's accent (its first letter / hotkey). Each defaults to
 # highlight_color if not set.
@@ -472,6 +473,8 @@ quiet=0
 # triggered by the S / R / F keys. Set power_icons=1 and give a PNG for each.
 # Any action without a loaded icon falls back to its text label, so a partial
 # set is fine. power_icon_size is the icon edge length in px (default 40).
+# The built-in ? icon appears in the opposite corner on the same edge.
+# Use Left / Right while a power action or Help is focused to switch corners.
 #power_icons=1
 #power_icon_size=44
 #shutdown_icon=\EFI\visor\icons\power_shutdown.png

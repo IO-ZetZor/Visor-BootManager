@@ -195,8 +195,6 @@ EFI_STATUS gui_init(gui_state_t *state) {
     state->prev_focus = FOCUS_ENTRIES;
     state->power_sel = 0;
     for (int i = 0; i < 9; i++) { state->anim_cur[i] = state->anim_from[i] = state->anim_to[i] = 0; }
-    state->prev_box_y0 = 0;
-    state->prev_box_y1 = 0;
     state->anim_frame = 0;
     state->anim_active = 0;
     state->anim_init = 0;
@@ -212,7 +210,7 @@ EFI_STATUS gui_init(gui_state_t *state) {
     state->hp_removal = 0;
     state->band_n = 0;
     for (int i = 0; i < 4; i++) { state->band_y[i] = 0; state->band_h[i] = 0; }
-    state->prev_ul_y = 0;
+    state->selection_band_n = 0;
     state->title = NULL;
     state->show_title = 1;
     state->logo = NULL;
