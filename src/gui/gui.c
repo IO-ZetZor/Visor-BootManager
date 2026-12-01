@@ -118,10 +118,19 @@ static void gui_fb_set_wc(gui_state_t *state) {
     efi_log(g);
 }
 
+static UINTN gui_buffer_bytes(UINTN width, UINTN height) {
+    UINTN pixels, bytes;
+    if (!width || !height || mul_overflow_uintn(width, height, &pixels) ||
+        mul_overflow_uintn(pixels, sizeof(UINT32), &bytes))
+        return 0;
+    return bytes;
+}
+
 EFI_STATUS gui_init(gui_state_t *state) {
 
+    state->gop_handle = ST->ConsoleOutHandle;
     EFI_STATUS status = BS->HandleProtocol(
-        ST->ConsoleOutHandle,
+        state->gop_handle,
         &gEfiGraphicsOutputProtocolGuid,
         (void**)&state->gop
     );
@@ -135,7 +144,10 @@ EFI_STATUS gui_init(gui_state_t *state) {
         }
         for (UINTN i = 0; i < count; i++) {
             status = BS->HandleProtocol(handles[i], &gEfiGraphicsOutputProtocolGuid, (void**)&state->gop);
-            if (!EFI_ERROR(status)) break;
+            if (!EFI_ERROR(status)) {
+                state->gop_handle = handles[i];
+                break;
+            }
         }
         efi_free_pool(handles);
     }
@@ -330,12 +342,12 @@ EFI_STATUS gui_init(gui_state_t *state) {
         }
     }
 
-    state->backbuffer = efi_allocate_pool(
-        state->screen_width * state->screen_height * sizeof(UINT32));
+    UINTN bytes = gui_buffer_bytes(state->screen_width, state->screen_height);
+    if (!bytes) return EFI_UNSUPPORTED;
+    state->backbuffer = efi_allocate_pool(bytes);
     if (!state->backbuffer) return EFI_OUT_OF_RESOURCES;
 
-    state->scene_cache = efi_allocate_pool(
-        state->screen_width * state->screen_height * sizeof(UINT32));
+    state->scene_cache = efi_allocate_pool(bytes);
     state->blur_cache = NULL;
     state->blur_line  = NULL;
     state->blur_w = state->blur_h = 0;
@@ -353,39 +365,192 @@ EFI_STATUS gui_init(gui_state_t *state) {
     return EFI_SUCCESS;
 }
 
+static int edid_checksum_ok(const UINT8 *data, UINTN size) {
+    UINT8 sum = 0;
+    for (UINTN i = 0; i < size; i++) sum += data[i];
+    return sum == 0;
+}
+
+static int displayid_preferred(const UINT8 *edid, UINTN size, UINTN *w, UINTN *h) {
+    for (UINTN i = 1; i <= edid[126] && i < size / 128; i++) {
+        const UINT8 *ext = edid + 128 * i;
+        UINTN end = 5 + ext[2];
+        if (ext[0] != 0x70 || end > 127 || !edid_checksum_ok(ext, 128) ||
+            !edid_checksum_ok(ext + 1, end))
+            continue;
+
+        /* DisplayID Type I and Type VII timings share 16-bit active sizes.
+         * These can describe modes wider than the base EDID's 4095 pixels. */
+        for (UINTN off = 5; off + 3 <= end;) {
+            UINT8 tag = ext[off];
+            UINTN len = ext[off + 2];
+            off += 3;
+            if (len > end - off) break;
+            if ((tag == 0x03 || tag == 0x22) && len % 20 == 0) {
+                for (UINTN pos = 0; pos < len; pos += 20) {
+                    const UINT8 *timing = ext + off + pos;
+                    /* Type I/VII flags: bit 7 preferred, bit 4 interlaced. */
+                    if (!(timing[3] & 0x80) || (timing[3] & 0x10)) continue;
+                    *w = 1 + (timing[4] | (timing[5] << 8));
+                    *h = 1 + (timing[12] | (timing[13] << 8));
+                    return 1;
+                }
+            }
+            off += len;
+        }
+    }
+    return 0;
+}
+
+static int parse_preferred_timing(const UINT8 *edid, UINTN size,
+                                  UINTN *w, UINTN *h) {
+    static const UINT8 header[] = { 0, 255, 255, 255, 255, 255, 255, 0 };
+    for (UINTN i = 0; i < sizeof(header); i++)
+        if (edid[i] != header[i]) return 0;
+    if (!edid_checksum_ok(edid, 128) || edid[18] != 1) return 0;
+    if (displayid_preferred(edid, size, w, h)) return 1;
+
+    /* EDID 1.4 requires a preferred first detailed timing. For earlier
+     * EDID 1.x blocks, the feature byte marks it as preferred. */
+    if (edid[19] < 4 && !(edid[24] & 2))
+        return 0;
+    const UINT8 *dtd = edid + 54;
+    if ((!dtd[0] && !dtd[1]) || (dtd[17] & 0x80)) return 0;
+    UINTN width = dtd[2] | ((dtd[4] & 0xF0) << 4);
+    UINTN height = dtd[5] | ((dtd[7] & 0xF0) << 4);
+    if (!width || !height) return 0;
+
+    *w = width;
+    *h = height;
+    return 1;
+}
+
+static int preferred_timing(EFI_HANDLE handle, UINTN *w, UINTN *h) {
+    EFI_GUID active_guid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
+    EFI_EDID_ACTIVE_PROTOCOL *active = NULL;
+    if (!EFI_ERROR(BS->HandleProtocol(handle, &active_guid, (void **)&active)) &&
+        active && active->Edid && active->SizeOfEdid >= 128 &&
+        parse_preferred_timing(active->Edid, active->SizeOfEdid, w, h))
+        return 1;
+
+    /* The active copy reflects what the display is running now; discovered
+     * EDID is the fallback when firmware exposes only that one. */
+    EFI_GUID discovered_guid = EFI_EDID_DISCOVERED_PROTOCOL_GUID;
+    EFI_EDID_DISCOVERED_PROTOCOL *discovered = NULL;
+    if (!EFI_ERROR(BS->HandleProtocol(handle, &discovered_guid, (void **)&discovered)) &&
+        discovered && discovered->Edid && discovered->SizeOfEdid >= 128)
+        return parse_preferred_timing(discovered->Edid, discovered->SizeOfEdid, w, h);
+    return 0;
+}
+
+static int gui_preferred_timing(gui_state_t *state, UINTN *w, UINTN *h) {
+    if (preferred_timing(state->gop_handle, w, h)) return 1;
+    if (state->gop_handle != ST->ConsoleOutHandle) return 0;
+
+    /* Only a virtual console (no device path of its own) is a wrapper. A real
+     * GOP with a device path owns its own display, so do not borrow EDID. */
+    EFI_DEVICE_PATH_PROTOCOL *path = NULL;
+    if (!EFI_ERROR(BS->HandleProtocol(state->gop_handle, &gEfiDevicePathProtocolGuid,
+                                      (void **)&path)))
+        return 0;
+
+    /* Use the underlying GOP's EDID only when there is a single candidate. */
+    UINTN count;
+    EFI_HANDLE *handles = efi_locate_handle_buffer(&gEfiGraphicsOutputProtocolGuid, &count);
+    if (!handles) return 0;
+    EFI_HANDLE output = NULL;
+    for (UINTN i = 0; i < count; i++) {
+        if (handles[i] == state->gop_handle) continue;
+        if (output) {
+            output = NULL;
+            break;
+        }
+        output = handles[i];
+    }
+    efi_free_pool(handles);
+    return output && preferred_timing(output, w, h);
+}
+
 EFI_STATUS gui_set_mode(gui_state_t *state, UINTN want_w, UINTN want_h, int want_max) {
     if (!state->gop) return EFI_NOT_FOUND;
 
     UINT32 maxmode = state->gop->Mode->MaxMode;
     UINT32 cur = state->gop->Mode->Mode;
     UINT32 best = cur;
-    int found = 0;
-    UINTN best_px = 0;
+    UINTN best_bytes = 0;
+    int have_timing = want_max && gui_preferred_timing(state, &want_w, &want_h);
+    UINTN aspect_w = have_timing ? want_w : state->screen_width;
+    UINTN aspect_h = have_timing ? want_h : state->screen_height;
+    int prefer_aspect = want_max && aspect_h && aspect_w / 2 >= aspect_h;
+    int best_aspect = 0;
+    int exact = 0;
 
     for (UINT32 m = 0; m < maxmode; m++) {
         EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = NULL;
         UINTN sz = 0;
         if (EFI_ERROR(state->gop->QueryMode(state->gop, m, &sz, &info)) || !info)
             continue;
-        UINTN mw = info->HorizontalResolution, mh = info->VerticalResolution;
-        if (want_max) {
-            UINTN px = mw * mh;
-            if (px > best_px) { best_px = px; best = m; found = 1; }
-        } else if (mw == want_w && mh == want_h) {
-            best = m; found = 1; break;
+        UINTN mw = sz >= sizeof(*info) ? info->HorizontalResolution : 0;
+        UINTN mh = sz >= sizeof(*info) ? info->VerticalResolution : 0;
+        efi_free_pool(info);
+
+        UINTN bytes = gui_buffer_bytes(mw, mh);
+        if (!bytes) continue;
+        exact = (!want_max || have_timing) && mw == want_w && mh == want_h;
+        if (exact) {
+            best = m;
+            best_bytes = bytes;
+            break;
+        }
+        if (!want_max) continue;
+
+        int same_aspect = 0;
+        if (prefer_aspect) {
+            UINT64 a = (UINT64)mw * aspect_h, b = (UINT64)aspect_w * mh;
+            /* Common ultrawide modes round the advertised ratio differently,
+             * e.g. 3440x1440 and 2560x1080. Allow a 2% difference. */
+            same_aspect = (a >= b ? a - b : b - a) <= b / 50;
+        }
+        if (same_aspect < best_aspect) continue;
+        if (same_aspect > best_aspect || bytes > best_bytes ||
+            (bytes == best_bytes && m == cur)) {
+            best = m;
+            best_bytes = bytes;
+            best_aspect = same_aspect;
         }
     }
 
-    if (!found) {
+    if (have_timing) {
+        CHAR16 g[112];
+        SPrint(g, sizeof(g), L"   GOP: EDID preferred %dx%d %s",
+               (int)want_w, (int)want_h, exact ? L"available" : L"unavailable");
+        efi_log(g);
+    }
+    if (!exact && best_aspect)
+        efi_log(L"   GOP: using highest resolution matching the ultrawide aspect ratio");
+
+    if (!best_bytes) {
         efi_log(L"WARN: requested resolution not available - keeping current mode");
         return EFI_NOT_FOUND;
     }
+    if (best == cur) return EFI_SUCCESS;
 
-    if (best != cur) {
-        if (EFI_ERROR(state->gop->SetMode(state->gop, best))) {
-            efi_log(L"WARN: SetMode failed - keeping current mode");
-            return EFI_DEVICE_ERROR;
-        }
+    /* Allocate both buffers before switching, so a failed allocation cannot
+     * leave the GUI without a usable backbuffer after the mode change. */
+    UINT32 *backbuffer = efi_allocate_pool(best_bytes);
+    UINT32 *scene_cache = backbuffer ? efi_allocate_pool(best_bytes) : NULL;
+    if (!backbuffer || !scene_cache) {
+        if (backbuffer) efi_free_pool(backbuffer);
+        if (scene_cache) efi_free_pool(scene_cache);
+        efi_log(L"WARN: requested resolution needs more memory - keeping current mode");
+        return EFI_OUT_OF_RESOURCES;
+    }
+    EFI_STATUS status = state->gop->SetMode(state->gop, best);
+    if (EFI_ERROR(status)) {
+        efi_free_pool(backbuffer);
+        efi_free_pool(scene_cache);
+        efi_log(L"WARN: SetMode failed - keeping current mode");
+        return status;
     }
 
     state->screen_width  = state->gop->Mode->Info->HorizontalResolution;
@@ -403,15 +568,16 @@ EFI_STATUS gui_set_mode(gui_state_t *state, UINTN want_w, UINTN want_h, int want
         efi_log(g);
     }
 
-    UINTN px = state->screen_width * state->screen_height;
     if (state->backbuffer)  efi_free_pool(state->backbuffer);
     if (state->scene_cache) efi_free_pool(state->scene_cache);
     blur_free(state);
 
-    state->backbuffer  = efi_allocate_pool(px * sizeof(UINT32));
-    state->scene_cache = efi_allocate_pool(px * sizeof(UINT32));
+    state->backbuffer  = backbuffer;
+    state->scene_cache = scene_cache;
     state->scene_valid = 0;
-    if (!state->backbuffer) return EFI_OUT_OF_RESOURCES;
+    state->cursor_saved = 0;
+    state->cursor_x = (INTN)state->screen_width / 2;
+    state->cursor_y = (INTN)state->screen_height / 2;
 
     gui_fill_rect(state, 0, 0, state->screen_width, state->screen_height, state->bg_color);
 

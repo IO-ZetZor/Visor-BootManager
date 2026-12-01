@@ -42,6 +42,12 @@ static inline UINTN ui_base(gui_state_t *state) {
     return a ? a : 800;
 }
 
+/* Keep corner controls within the central 16:9 area on ultrawide displays. */
+static inline INTN menu_side_inset(const gui_state_t *state) {
+    UINTN width = (UINT64)state->screen_height * 16 / 9;
+    return state->screen_width > width ? (INTN)((state->screen_width - width) / 2) : 0;
+}
+
 static inline UINTN default_icon_size(gui_state_t *state) {
     return clamp_uintn(ui_base(state) / 9, 64, 128);
 }

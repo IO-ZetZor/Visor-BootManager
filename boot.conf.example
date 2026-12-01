@@ -269,10 +269,14 @@ quiet=0
 
 # Resolution the graphical menu renders at:
 #   WxH      e.g. 1920x1080 - switch to that exact GOP mode if available
-#   max      use the highest resolution the firmware offers
+#   max      use the display's preferred EDID mode when offered. Otherwise,
+#            pick the highest mode matching the ultrawide aspect ratio if the
+#            EDID (or current mode when EDID is unavailable) indicates one.
+#            If no such mode exists, pick the firmware mode with the most pixels.
 #   native   (or absent) keep the firmware's current/native mode (default)
 # If the requested WxH is not in the firmware's mode list, the current mode is
-# kept. Has no effect in text mode.
+# kept. Visor can use only the modes exposed by UEFI GOP at boot. Has no effect
+# in text mode.
 #resolution=native
 
 # Menu title shown at the top.
@@ -482,9 +486,10 @@ quiet=0
 #firmware_icon=\EFI\visor\icons\power_firmware.png
 
 # --- Background -------------------------------------------------------------
-# Full-screen background image (PNG, BMP, GIF or MP4). Omit for a solid
-# backdrop. Animated GIFs and MJPEG MP4s play in a loop; the accent palette
-# is taken from the first frame.
+# Full-screen background image (PNG, BMP, GIF or MP4). Visor scales it to cover
+# the screen and crops the excess at the center to preserve the aspect ratio.
+# Omit for a solid backdrop. Animated GIFs and MJPEG MP4s play in a loop; the
+# accent palette is taken from the first frame.
 background=\EFI\visor\backgrounds\default.png
 
 # --- Boot intro --------------------------------------------------------------

@@ -124,6 +124,18 @@ void gui_set_splash(gui_state_t *state, CHAR16 *path) {
     }
 }
 
+/* Dimensions after uniformly scaling the image to cover the framebuffer. */
+static void cover_dimensions(UINTN sw, UINTN sh, UINTN iw, UINTN ih,
+                             UINTN *w, UINTN *h) {
+    if ((UINT64)sh * iw >= (UINT64)sw * ih) {
+        *w = (UINT64)iw * sh / ih;
+        *h = sh;
+    } else {
+        *w = sw;
+        *h = (UINT64)ih * sw / iw;
+    }
+}
+
 static int anim_build_maps(anim_t *a, UINTN dw, UINTN dh) {
     if (a->xmap && a->ymap && a->map_w == dw && a->map_h == dh) return 1;
 
@@ -141,8 +153,13 @@ static int anim_build_maps(anim_t *a, UINTN dw, UINTN dh) {
         return 0;
     }
 
-    for (UINTN x = 0; x < dw; x++) xm[x] = (x * a->width) / dw;
-    for (UINTN y = 0; y < dh; y++) ym[y] = (y * a->height) / dh * a->width;
+    UINTN w, h;
+    cover_dimensions(dw, dh, a->width, a->height, &w, &h);
+    UINTN x0 = (w - dw) / 2, y0 = (h - dh) / 2;
+    for (UINTN x = 0; x < dw; x++)
+        xm[x] = ((x0 + x) * a->width) / w;
+    for (UINTN y = 0; y < dh; y++)
+        ym[y] = ((y0 + y) * a->height) / h * a->width;
 
     a->xmap = xm;
     a->ymap = ym;
@@ -166,14 +183,58 @@ static UINT32 dim_pixel(UINT32 c) {
            (UINT32)g_dim195[c & 0xFF];
 }
 
+static UINT32 mix_rgb(UINT32 a, UINT32 b, UINT32 weight) {
+    UINT32 inv = 256 - weight;
+    const UINT32 rb = 0x00FF00FFu, g = 0x0000FF00u;
+    return ((((a & rb) * inv + (b & rb) * weight) >> 8) & rb) |
+           ((((a & g) * inv + (b & g) * weight) >> 8) & g);
+}
+
+static void draw_still_background(gui_state_t *state, const icon_t *bg) {
+    UINTN sw = state->screen_width, sh = state->screen_height;
+    UINTN iw = bg->width, ih = bg->height;
+    UINTN w, h;
+    cover_dimensions(sw, sh, iw, ih, &w, &h);
+    UINTN x0 = (w - sw) / 2, y0 = (h - sh) / 2;
+
+    /* 16.16 source coordinates, mapping pixel centers. At either end the
+     * edge pixel extends over the part of the filter outside the image. */
+    UINT64 dx = ((UINT64)iw << 16) / w, dy = ((UINT64)ih << 16) / h;
+    INT64 xstart = (INT64)(x0 * dx + dx / 2) - 32768;
+    INT64 fy = (INT64)(y0 * dy + dy / 2) - 32768;
+    for (UINTN y = 0; y < sh; y++, fy += (INT64)dy) {
+        UINT32 *dst = state->backbuffer + y * sw;
+        UINT64 sy = fy < 0 ? 0 : (UINT64)fy;
+        UINTN row = sy >> 16;
+        const UINT32 *top = bg->pixels + row * iw;
+        if (w == iw && h == ih) {
+            for (UINTN x = 0; x < sw; x++)
+                dst[x] = top[x0 + x] | 0xFF000000u;
+            continue;
+        }
+        const UINT32 *bottom = row + 1 < ih ? top + iw : top;
+        UINT32 wy = (sy >> 8) & 255;
+        INT64 fx = xstart;
+        for (UINTN x = 0; x < sw; x++, fx += (INT64)dx) {
+            UINT64 sx = fx < 0 ? 0 : (UINT64)fx;
+            UINTN col = sx >> 16, next = col + (col + 1 < iw);
+            UINT32 wx = (sx >> 8) & 255;
+            dst[x] = 0xFF000000u | mix_rgb(mix_rgb(top[col], top[next], wx),
+                                         mix_rgb(bottom[col], bottom[next], wx), wy);
+        }
+    }
+}
+
 int gui_draw_background(gui_state_t *state) {
     UINTN dst_width  = state->screen_width;
     UINTN dst_height = state->screen_height;
 
+    if (!state->backbuffer || !dst_width || !dst_height) return 0;
+
     anim_t *a = state->bg_anim;
-    if (a && a->canvas && anim_build_maps(a, dst_width, dst_height)) {
+    if (a && a->canvas && a->width && a->height &&
+        anim_build_maps(a, dst_width, dst_height)) {
         if (!g_dim195_ready) build_dim195();
-        if (!state->backbuffer) return 0;
         UINT32 *src = a->canvas;
         UINT32 *dst = state->backbuffer;
         UINT32 fill = dim_pixel(color_to_u32(state->bg_color));
@@ -182,42 +243,22 @@ int gui_draw_background(gui_state_t *state) {
             UINTN rowbase = a->ymap[y];
             UINT32 *drow = dst + y * dst_width;
             const UINT32 *srow = src + rowbase;
-            if (a->width == dst_width) {
-                for (UINTN x = 0; x < dst_width; x++) {
-                    UINT32 pixel = srow[x];
-                    drow[x] = (pixel & 0xFF000000u) ? dim_pixel(pixel) : fill;
-                }
-            } else {
-                const UINTN *xm = a->xmap;
-                for (UINTN x = 0; x < dst_width; x++) {
-                    UINT32 pixel = srow[xm[x]];
-                    drow[x] = (pixel & 0xFF000000u) ? dim_pixel(pixel) : fill;
-                }
+            for (UINTN x = 0; x < dst_width; x++) {
+                UINT32 pixel = srow[a->xmap[x]];
+                drow[x] = (pixel & 0xFF000000u) ? dim_pixel(pixel) : fill;
             }
         }
         return 1;
     }
 
-    if (!state->background || !state->background->pixels) {
+    icon_t *bg = state->background;
+    if (!bg || !bg->pixels || !bg->width || !bg->height) {
 
         gui_fill_rect(state, 0, 0, state->screen_width, state->screen_height, state->bg_color);
         return 0;
     }
 
-    icon_t *bg = state->background;
-
-    for (UINTN y = 0; y < dst_height; y++) {
-        for (UINTN x = 0; x < dst_width; x++) {
-            UINTN src_x = (x * bg->width) / dst_width;
-            UINTN src_y = (y * bg->height) / dst_height;
-            UINT32 pixel = bg->pixels[src_y * bg->width + src_x];
-            UINT32 *dest = get_pixel(state, x, y);
-            if (dest) {
-
-                *dest = (pixel & 0x00FFFFFF) | 0xFF000000;
-            }
-        }
-    }
+    draw_still_background(state, bg);
     return 0;
 }
 
@@ -240,18 +281,8 @@ static void draw_image_cover(gui_state_t *state, icon_t *icon) {
     UINTN iw = icon->width, ih = icon->height;
     if (!sw || !sh) return;
 
-    /* Cover scale compared without floating point: sw/iw against sh/ih
-     * becomes sw*ih against sh*iw. */
     UINTN dw, dh;
-    if (sh * iw >= sw * ih) {
-        dh = sh;
-        dw = iw * sh / ih;
-    } else {
-        dw = sw;
-        dh = ih * sw / iw;
-    }
-    if (!dw) dw = 1;
-    if (!dh) dh = 1;
+    cover_dimensions(sw, sh, iw, ih, &dw, &dh);
     /* Cover fit overflows on at least one axis; the overflow is centred, so the
      * offsets go negative and the loops below skip the off-screen rows. */
     INTN x0 = ((INTN)sw - (INTN)dw) / 2;

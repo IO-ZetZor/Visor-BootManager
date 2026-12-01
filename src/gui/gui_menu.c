@@ -875,7 +875,8 @@ void gui_draw_menu(gui_state_t *state, int partial) {
             UINTN countdown_px = default_aux_text_px(state);
             INTN cw = (INTN)text_width_px(buf, countdown_px);
             int right = state->power_position == POWER_POS_BOTTOMLEFT;
-            INTN cx = right ? (INTN)state->screen_width - 30 - cw : 30;
+            INTN margin = menu_side_inset(state) + 30;
+            INTN cx = right ? (INTN)state->screen_width - margin - cw : margin;
             INTN cy = (INTN)state->screen_height - 30 - (INTN)countdown_px;
             if (state->power_icons && !power_on_top(state)) {
                 INTN help_x = state->pwr_x[POWER_HELP];

@@ -481,7 +481,7 @@
     "background": {
       "x-feature": "gui",
       "x-group": "background",
-      "description": "Path to a full-screen background image (PNG, BMP, GIF or MP4). Animated GIFs and MJPEG MP4s play in a loop. Omit for a solid backdrop.",
+      "description": "Path to a full-screen background image (PNG, BMP, GIF or MP4). The image is scaled to cover the screen and centered, with excess cropped to preserve the aspect ratio. Animated GIFs and MJPEG MP4s play in a loop. Omit for a solid backdrop.",
       "$ref": "#/$defs/path"
     },
     "intro_media": {
@@ -1067,7 +1067,7 @@
     "resolution": {
       "x-feature": "gui",
       "x-group": "appearance",
-      "description": "'native' keeps the firmware's current mode, 'max'/'highest' picks the largest offered, or an exact WxH such as 1920x1080.",
+      "description": "'native' keeps the current firmware mode. 'max'/'highest' prefers the display's EDID mode if offered by UEFI GOP, then the largest mode matching a known ultrawide aspect ratio, then the largest GOP mode. Use an exact WxH such as 1920x1080 to request a specific GOP mode.",
       "type": "string",
       "pattern": "^(native|max|highest|[0-9]+[xX*][0-9]+)$",
       "default": "native"

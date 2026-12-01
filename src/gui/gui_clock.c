@@ -306,6 +306,8 @@ static int clock_layout(gui_state_t *state, EFI_TIME *t, int menu,
     UINTN bh = px + (date_buf[0] ? gap + dpx : 0);
 
     UINTN margin = clamp_uintn(ui_base(state) / 26, 28, 46);
+    INTN left_edge = menu_side_inset(state) + (INTN)margin;
+    INTN right_edge = (INTN)state->screen_width - left_edge;
     int pos = state->clock_position;
 
     int right  = (pos == CLOCK_POS_TOPRIGHT || pos == CLOCK_POS_BOTTOMRIGHT);
@@ -314,8 +316,8 @@ static int clock_layout(gui_state_t *state, EFI_TIME *t, int menu,
                   pos == CLOCK_POS_BOTTOMCENTER);
 
     INTN x;
-    if (right)     x = (INTN)state->screen_width - (INTN)bw - (INTN)margin;
-    else if (left) x = (INTN)margin;
+    if (right)     x = right_edge - (INTN)bw;
+    else if (left) x = left_edge;
     else           x = ((INTN)state->screen_width - (INTN)bw) / 2;
 
     INTN y;
@@ -327,7 +329,7 @@ static int clock_layout(gui_state_t *state, EFI_TIME *t, int menu,
 
         y = (INTN)(state->screen_height / 14);
 
-    if (x < (INTN)margin) x = (INTN)margin;
+    if (x < left_edge) x = left_edge;
     if (y < 0) y = 0;
 
     if (menu && state->power_icons) {
@@ -337,7 +339,7 @@ static int clock_layout(gui_state_t *state, EFI_TIME *t, int menu,
         if (x < hx + hw + gap && x + (INTN)bw > hx - gap &&
             y < hy + hh + gap && y + (INTN)bh > hy - gap) {
             INTN new_x = power_on_right(state) ? hx + hw + gap : hx - gap - (INTN)bw;
-            if (new_x >= (INTN)margin && new_x + (INTN)bw <= (INTN)state->screen_width - (INTN)margin)
+            if (new_x >= left_edge && new_x + (INTN)bw <= right_edge)
                 x = new_x;
             else
                 y = power_on_top(state) ? hy + hh + gap : hy - gap - (INTN)bh;

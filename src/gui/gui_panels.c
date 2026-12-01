@@ -50,7 +50,8 @@ void layout_power(gui_state_t *state) {
 
     int right_side = power_on_right(state);
     int top_side   = power_on_top(state);
-    INTN right = (INTN)state->screen_width - (INTN)margin;
+    INTN left = menu_side_inset(state) + (INTN)margin;
+    INTN right = (INTN)state->screen_width - left;
     INTN bottom = (INTN)state->screen_height - (INTN)margin;
 
     INTN top = top_side ? (INTN)margin : bottom - (INTN)block_h;
@@ -58,13 +59,13 @@ void layout_power(gui_state_t *state) {
 
     for (UINTN i = 0; i < column_count; i++) {
         if (power_action_uses_icon(state, i, icon[i])) {
-            INTN x = right_side ? right - (INTN)isz : (INTN)margin;
+            INTN x = right_side ? right - (INTN)isz : left;
             state->pwr_x[i] = x; state->pwr_y[i] = y;
             state->pwr_w[i] = (INTN)isz; state->pwr_h[i] = (INTN)isz;
             y += icon_line;
         } else {
             UINTN tw = text_width_px(POWER_ACTIONS[i].label, th) + th / 5;
-            INTN  x  = right_side ? right - (INTN)tw : (INTN)margin;
+            INTN  x  = right_side ? right - (INTN)tw : left;
             state->pwr_x[i] = x; state->pwr_y[i] = y;
             state->pwr_w[i] = (INTN)tw; state->pwr_h[i] = (INTN)th;
             y += line_h;
@@ -75,7 +76,7 @@ void layout_power(gui_state_t *state) {
 
     if (state->power_icons) {
         INTN help_y = top_side ? (INTN)margin : bottom - (INTN)icon_line;
-        state->pwr_x[POWER_HELP] = right_side ? (INTN)margin : right - (INTN)isz;
+        state->pwr_x[POWER_HELP] = right_side ? left : right - (INTN)isz;
         state->pwr_y[POWER_HELP] = help_y;
         state->pwr_w[POWER_HELP] = state->pwr_h[POWER_HELP] = (INTN)isz;
         if (help_y < state->pwr_y0) state->pwr_y0 = help_y;
@@ -173,6 +174,23 @@ void draw_help_overlay(gui_state_t *state) {
     card_hints(state, &c, close, sizeof(close) / sizeof(close[0]));
 }
 
+static UINTN center_info_width(gui_state_t *state, UINTN tenths) {
+    INTN inset = menu_side_inset(state);
+    UINTN width = state->screen_width * tenths / 10;
+    if (!inset || power_on_top(state)) return width;
+
+    /* Leave room for the bottom corners and the selection highlight. */
+    INTN center = (INTN)state->screen_width / 2;
+    INTN half = (center - inset) * 3 / 4;
+    for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
+        INTN x = state->pwr_x[i], w = state->pwr_w[i];
+        INTN room = (x > center ? x - center : center - x - w) - 32;
+        if (w > 0 && room > 0 && room < half) half = room;
+    }
+    UINTN inner_width = (UINTN)(2 * half);
+    return inner_width < width ? inner_width : width;
+}
+
 UINTN center_info_block_h(gui_state_t *state, UINTN name_px) {
     UINTN path_px = (name_px * 4) / 5; if (path_px < 10) path_px = 10;
     return state->show_names ? path_px : (name_px + 6 + path_px);
@@ -197,7 +215,7 @@ void draw_center_info(gui_state_t *state, boot_entry_t *e,
 
     CHAR16 *path = e->kernel_path ? e->kernel_path : L"";
     UINTN plen = 0; while (path[plen]) plen++;
-    UINTN maxw = state->screen_width * 9 / 10;
+    UINTN maxw = center_info_width(state, 9);
 
     CHAR16 tbuf[208];
     tbuf[0] = 0;
@@ -334,7 +352,7 @@ void draw_version_info(gui_state_t *state, boot_entry_t *e,
 
     UINTN name_y = top_y;
     UINTN line_y = top_y + name_px + 6;
-    UINTN maxw = state->screen_width * 9 / 10;
+    UINTN maxw = center_info_width(state, 9);
     chop_to_width(line, path_px, maxw);
     UINTN nw = text_fit_width_px(e->name, name_px, maxw, NULL);
     UINTN lw = text_width_px(line, path_px);
@@ -419,7 +437,7 @@ void draw_snap_info(gui_state_t *state, boot_entry_t *e,
     UINTN block_h    = head_h + list_shown;
     INTN  top        = bottom - (INTN)block_h;
 
-    UINTN maxw = state->screen_width * 8 / 10;
+    UINTN maxw = center_info_width(state, 8);
     CHAR16 head[144], line[192];
     snap_head_text(head, 144, e, name_px, maxw);
     UINTN block_w = text_width_px(head, name_px);

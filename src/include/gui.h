@@ -157,6 +157,7 @@ typedef struct boot_entry {
 
 typedef struct gui_state {
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
+    EFI_HANDLE gop_handle;
     UINTN screen_width;
     UINTN screen_height;
     UINTN bpp;
