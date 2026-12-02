@@ -20,7 +20,8 @@ static CHAR16* self_image_path(void) {
 static int is_loader_efi(CHAR16 *name) {
     static const CHAR16 *skip[] = {
         L"grub", L"refind", L"shim", L"systemd-boot", L"bootx64",
-        L"bootia32", L"mmx64", L"fbx64", L"mokmanager", L"bootmgr", NULL
+        L"bootia32", L"bootriscv64", L"mmx64", L"fbx64", L"mmriscv64",
+        L"fbriscv64", L"mokmanager", L"bootmgr", NULL
     };
     for (int i = 0; skip[i]; i++)
         if (contains_ci(name, skip[i])) return 1;
@@ -77,14 +78,18 @@ int is_kernel_name(CHAR16 *name) {
     if (contains_ci(name, L"initrd") || contains_ci(name, L"initramfs")) return 0;
     if (lc16(name[0]) == 'v' && lc16(name[1]) == 'm' && lc16(name[2]) == 'l') return 1;
     if (contains_ci(name, L"bzimage")) return 1;
+#if defined(__riscv) && __riscv_xlen == 64
+    if (equals_ci(name, L"Image") || equals_ci(name, L"Image.efi")) return 1;
+#endif
     return 0;
 }
 
 int entry_takes_default_cmdline(CHAR16 *kernel_path, int type) {
     static const CHAR16 *loaders[] = {
         L"grubx64.efi", L"grubaa64.efi", L"shimx64.efi", L"shimaa64.efi",
+        L"grubriscv64.efi", L"shimriscv64.efi", L"refind_riscv64.efi",
         L"bootmgfw.efi", L"refind_x64.efi", L"refind_aa64.efi",
-        L"systemd-bootx64.efi", L"systemd-bootaa64.efi", NULL
+        L"systemd-bootx64.efi", L"systemd-bootaa64.efi", L"systemd-bootriscv64.efi", NULL
     };
     if (!kernel_path || type != 0) return 0;
     if (looks_windows(kernel_path)) return 0;
@@ -192,6 +197,8 @@ int scan_vendor_loaders(config_t *config, EFI_FILE_PROTOCOL *root) {
     };
 #if defined(__aarch64__)
     static const CHAR16 *loaders[] = { L"shimaa64.efi", L"grubaa64.efi", NULL };
+#elif defined(__riscv) && __riscv_xlen == 64
+    static const CHAR16 *loaders[] = { L"shimriscv64.efi", L"grubriscv64.efi", NULL };
 #else
     static const CHAR16 *loaders[] = { L"shimx64.efi", L"grubx64.efi", NULL };
 #endif

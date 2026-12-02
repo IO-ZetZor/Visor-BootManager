@@ -271,11 +271,7 @@ static int hp_scan_step(config_t *config, int *done) {
         break;
     case HP_STAGE_FALLBACK:
         if (config->entry_count == hp_cur_before) {
-#if defined(__aarch64__)
-            CHAR16 *fallback = L"\\EFI\\BOOT\\BOOTAA64.EFI";
-#else
-            CHAR16 *fallback = L"\\EFI\\BOOT\\BOOTX64.EFI";
-#endif
+            CHAR16 *fallback = VISOR_EFI_FALLBACK_PATH;
             if (efi_file_exists_root(root, fallback)) {
                 CHAR16 *label = hp_volume_label(root);
                 CHAR16 *entry_name = label ? label : efi_strdup(L"USB Device");

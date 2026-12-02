@@ -49,7 +49,7 @@ static int bls_arch_ok(CHAR16 *arch) {
             wcs16casecmp(arch, L"IA32") == 0);
 #elif defined(__aarch64__)
     return (wcs16casecmp(arch, L"AA64") == 0);
-#elif defined(__riscv)
+#elif defined(__riscv) && __riscv_xlen == 64
     return (wcs16casecmp(arch, L"RISCV64") == 0);
 #else
     return 1;

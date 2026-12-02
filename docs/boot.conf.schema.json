@@ -1038,7 +1038,7 @@
     "restore_fallback": {
       "x-feature": "discover",
       "x-group": "boot",
-      "description": "Re-copy the running Visor binary to the firmware's default boot path (\\EFI\\BOOT\\BOOTX64.EFI) at startup, restoring a fallback that another OS may have overwritten.",
+      "description": "Re-copy the running Visor binary to the architecture's default UEFI boot path under \\EFI\\BOOT at startup.",
       "$ref": "#/$defs/bool",
       "default": true
     },

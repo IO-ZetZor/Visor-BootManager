@@ -16,9 +16,9 @@ A small, fast UEFI boot manager that actually looks of this decade.
   <img src="docs/ss1.png" width="49%">
 </p>
 
-Visor runs on x86_64 and AArch64. It boots Linux EFI-stub kernels and Unified
-Kernel Images (UKIs), and can start other EFI apps, including Windows Boot
-Manager.
+Visor runs on x86_64, AArch64, and 64-bit RISC-V UEFI systems. It boots Linux
+EFI-stub kernels and Unified Kernel Images (UKIs), and can start other EFI
+apps, including Windows Boot Manager on supported systems.
 
 ## What it does
 
@@ -43,10 +43,36 @@ These features are included in the `full` build profile.
 
 ### Requirements
 
-- An **x86_64** or **AArch64** UEFI system
+- An **x86_64**, **AArch64**, or **RISC-V 64-bit (RV64GC)** UEFI system
 - **gnu-efi** development files
 - **GCC** and **binutils** (`objcopy`)
-- **make**, **git**
+- **make**, **git**, **Python 3** for the source installer
+
+### RISC-V builds
+
+On a RISC-V Linux host with RISC-V gnu-efi development files and GNU binutils
+2.42 or newer, `make` builds `visor_riscv64.efi`. Run `./install.sh` to
+install it. Use an RV64 EFI-stub Linux kernel or UKI. The default EfiFs
+release has no pinned RISC-V drivers. If your firmware needs a filesystem
+driver to read `/boot`, supply an RV64 driver with `--fs-driver PATH`.
+
+To cross-build, put `riscv64-linux-gnu-gcc` and `riscv64-linux-gnu-objcopy`
+on `PATH` and run these commands from the Visor source directory.
+
+```sh
+git clone --depth 1 --branch 4.0.4 https://github.com/ncroxon/gnu-efi gnu-efi-src
+make -C gnu-efi-src ARCH=riscv64 CROSS_COMPILE=riscv64-linux-gnu- lib gnuefi
+mkdir -p gnu-efi/riscv64/gnuefi
+cp gnu-efi-src/riscv64/gnuefi/crt0-efi-riscv64.o \
+   gnu-efi-src/riscv64/gnuefi/libgnuefi.a \
+   gnu-efi-src/riscv64/lib/libefi.a \
+   gnu-efi-src/gnuefi/elf_riscv64_efi.lds gnu-efi/riscv64/gnuefi/
+make ARCH=riscv64
+```
+
+To put a cross-built binary on an ESP for another machine, run
+`./install.sh --arch riscv64 --no-build --no-boot-entry --esp /path/to/esp`
+and follow the [USB guide](docs/usb-setup.md) for the UEFI fallback path.
 
 ### Steps
 

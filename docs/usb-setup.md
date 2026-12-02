@@ -35,9 +35,8 @@ Visor to start from a FAT32 USB partition.
 ## Add the removable-media boot path
 
 UEFI firmware looks for a standard fallback filename when starting removable
-media. Visor's installer places the binary at `EFI/visor/visor_x64.efi` on
-x86-64 or `EFI/visor/visor_aa64.efi` on AArch64, so copy it to the matching
-fallback path as well.
+media. Visor's installer places the binary under `EFI/visor`. Copy it to
+the fallback path for the target architecture as well.
 
 For x86-64:
 
@@ -53,6 +52,14 @@ For AArch64:
 sudo install -D -m 0644 \
   "$USB_ESP/EFI/visor/visor_aa64.efi" \
   "$USB_ESP/EFI/BOOT/BOOTAA64.EFI"
+```
+
+For 64-bit RISC-V:
+
+```sh
+sudo install -D -m 0644 \
+  "$USB_ESP/EFI/visor/visor_riscv64.efi" \
+  "$USB_ESP/EFI/BOOT/BOOTRISCV64.EFI"
 ```
 
 `install` replaces an existing file at the fallback path. If the USB already

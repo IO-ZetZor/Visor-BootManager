@@ -75,7 +75,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Menu appearance and input",
-      "size_kb": { "x86_64": 162, "aarch64": 149 }
+      "size_kb": { "x86_64": 162, "aarch64": 149, "riscv64": 150 }
     },
     "fade": {
       "summary": "Fades and crossfades between menu states",
@@ -86,7 +86,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 2, "aarch64": 2 }
+      "size_kb": { "x86_64": 2, "aarch64": 2, "riscv64": 2 }
     },
     "screensaver": {
       "summary": "Idle screensaver and display blanking",
@@ -102,7 +102,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Screensaver",
-      "size_kb": { "x86_64": 1, "aarch64": 1 }
+      "size_kb": { "x86_64": 1, "aarch64": 1, "riscv64": 1 }
     },
     "blur": {
       "summary": "Blurred highlight behind the selected entry",
@@ -113,7 +113,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Blur highlight",
-      "size_kb": { "x86_64": 6, "aarch64": 4 }
+      "size_kb": { "x86_64": 6, "aarch64": 4, "riscv64": 3 }
     },
     "clock": {
       "summary": "On-screen clock",
@@ -137,7 +137,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Clock",
-      "size_kb": { "x86_64": 5, "aarch64": 3 }
+      "size_kb": { "x86_64": 5, "aarch64": 3, "riscv64": 5 }
     },
     "pointer": {
       "summary": "Mouse and touchpad support",
@@ -148,7 +148,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 3, "aarch64": 3 }
+      "size_kb": { "x86_64": 3, "aarch64": 3, "riscv64": 3 }
     },
     "editor": {
       "summary": "In-menu kernel cmdline editor (E)",
@@ -159,7 +159,7 @@
       "hotkeys": ["E - edit the selected entry's cmdline"],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 2, "aarch64": 1 }
+      "size_kb": { "x86_64": 2, "aarch64": 1, "riscv64": 5 }
     },
     "accent": {
       "summary": "Accent colours sampled from the wallpaper",
@@ -178,7 +178,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Dynamic accent (palette from wallpaper)",
-      "size_kb": { "x86_64": 25, "aarch64": 21 }
+      "size_kb": { "x86_64": 25, "aarch64": 21, "riscv64": 21 }
     },
     "anim": {
       "summary": "Animated background playback",
@@ -189,7 +189,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Animation",
-      "size_kb": { "x86_64": 0, "aarch64": 0 }
+      "size_kb": { "x86_64": 0, "aarch64": 0, "riscv64": 0 }
     },
     "anim_gif": {
       "summary": "Animated GIF backgrounds",
@@ -200,7 +200,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 6, "aarch64": 4 }
+      "size_kb": { "x86_64": 6, "aarch64": 4, "riscv64": 3 }
     },
     "anim_mp4": {
       "summary": "MP4/MJPEG and VBG video backgrounds",
@@ -211,7 +211,7 @@
       "hotkeys": [],
       "cli": ["convert"],
       "section": null,
-      "size_kb": { "x86_64": 19, "aarch64": 15 }
+      "size_kb": { "x86_64": 19, "aarch64": 15, "riscv64": 14 }
     },
     "intro": {
       "summary": "Boot splash played once before the menu",
@@ -222,7 +222,7 @@
       "hotkeys": ["any key during the intro skips to the menu"],
       "cli": [],
       "section": "Boot intro",
-      "size_kb": { "x86_64": 4, "aarch64": 3 }
+      "size_kb": { "x86_64": 4, "aarch64": 3, "riscv64": 2 }
     },
     "capture": {
       "summary": "Screenshots (F6) and GIF screen recording (F10)",
@@ -236,7 +236,7 @@
       ],
       "cli": [],
       "section": "Screenshots and screen recording",
-      "size_kb": { "x86_64": 20, "aarch64": 16 }
+      "size_kb": { "x86_64": 20, "aarch64": 16, "riscv64": 14 }
     },
     "recboot": {
       "summary": "Record the whole boot sequence to a video file",
@@ -247,7 +247,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 21, "aarch64": 15 }
+      "size_kb": { "x86_64": 21, "aarch64": 15, "riscv64": 13 }
     },
     "filebrowse": {
       "summary": "Browse and boot files from any readable filesystem (B)",
@@ -258,7 +258,7 @@
       "hotkeys": ["B - open the file browser"],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 14, "aarch64": 10 }
+      "size_kb": { "x86_64": 14, "aarch64": 10, "riscv64": 9 }
     },
     "audio": {
       "summary": "Boot sound through the HD Audio controller",
@@ -294,7 +294,7 @@
       "hotkeys": ["Esc - open the options/rescue console"],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 14, "aarch64": 12 }
+      "size_kb": { "x86_64": 14, "aarch64": 12, "riscv64": 11 }
     },
     "gptrepair": {
       "summary": "GPT diagnosis and partition-table repair",
@@ -305,7 +305,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 29, "aarch64": 25 }
+      "size_kb": { "x86_64": 29, "aarch64": 25, "riscv64": 22 }
     },
     "snapshots": {
       "summary": "Boot into btrfs snapshots",
@@ -316,7 +316,7 @@
       "hotkeys": ["V - cycle deployments and snapshots for the selected entry"],
       "cli": [],
       "section": "Snapshots (boot into btrfs snapshots)",
-      "size_kb": { "x86_64": 11, "aarch64": 9 }
+      "size_kb": { "x86_64": 11, "aarch64": 9, "riscv64": 8 }
     },
     "bls": {
       "summary": "Boot Loader Specification entry discovery",
@@ -327,7 +327,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 6, "aarch64": 5 }
+      "size_kb": { "x86_64": 6, "aarch64": 5, "riscv64": 7 }
     },
     "discover": {
       "summary": "Find kernels and OSes with no boot.conf",
@@ -345,7 +345,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Entry discovery",
-      "size_kb": { "x86_64": 6, "aarch64": 5 }
+      "size_kb": { "x86_64": 6, "aarch64": 5, "riscv64": 6 }
     },
     "hotplug": {
       "summary": "Rescan when a USB disk appears at the menu",
@@ -356,7 +356,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 6, "aarch64": 5 }
+      "size_kb": { "x86_64": 6, "aarch64": 5, "riscv64": 5 }
     },
     "luks": {
       "summary": "LUKS passphrase prompt and keyfile handover",
@@ -374,7 +374,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 5, "aarch64": 4 }
+      "size_kb": { "x86_64": 5, "aarch64": 4, "riscv64": 4 }
     },
     "verify": {
       "summary": "SHA-256 verification of kernels and initrds",
@@ -385,7 +385,7 @@
       "hotkeys": [],
       "cli": [],
       "section": null,
-      "size_kb": { "x86_64": 3, "aarch64": 2 }
+      "size_kb": { "x86_64": 3, "aarch64": 2, "riscv64": 2 }
     },
     "crypto": {
       "summary": "Encrypted kernel and initrd support",
@@ -396,7 +396,7 @@
       "hotkeys": [],
       "cli": ["encrypt"],
       "section": null,
-      "size_kb": { "x86_64": 4, "aarch64": 3 }
+      "size_kb": { "x86_64": 4, "aarch64": 3, "riscv64": 2 }
     },
     "tpm": {
       "summary": "TPM2 measured boot (TCG2 log extension)",
@@ -407,7 +407,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "TPM2 measured boot",
-      "size_kb": { "x86_64": 1, "aarch64": 2 }
+      "size_kb": { "x86_64": 1, "aarch64": 2, "riscv64": 2 }
     },
     "selfheal": {
       "summary": "Repair a broken or reordered UEFI boot entry",
@@ -418,7 +418,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Boot self-heal",
-      "size_kb": { "x86_64": 8, "aarch64": 7 }
+      "size_kb": { "x86_64": 8, "aarch64": 7, "riscv64": 5 }
     },
     "loader_iface": {
       "summary": "systemd Boot Loader Interface EFI variables",
@@ -429,7 +429,7 @@
       "hotkeys": [],
       "cli": [],
       "section": "Boot Loader Interface (systemd)",
-      "size_kb": { "x86_64": 3, "aarch64": 3 }
+      "size_kb": { "x86_64": 3, "aarch64": 3, "riscv64": 2 }
     },
     "rawboot": {
       "summary": "Legacy x86 boot protocol handover",

@@ -248,7 +248,7 @@ install.sh - install Visor to the EFI System Partition (ESP)
 Usage: ./install.sh [options]
 
   --esp PATH         ESP mount point (auto-detected if omitted)
-  --arch NAME        target architecture: x86_64 or aarch64 (default: this host)
+  --arch NAME        target architecture: x86_64, aarch64, or riscv64 (default: this host)
   --profile NAME     feature profile: minimal, standard, hardened, ricer or full.
                      When neither --profile nor --features is given, install.sh
                      asks whether to reuse the profile from the last install
@@ -496,28 +496,68 @@ check_build_tools() {
     done
     local cc_ok=0 cands
     case "$ARCH" in
-        aarch64) cands="aarch64-linux-gnu-gcc" ;;
+        aarch64|riscv64) cands="$ARCH-linux-gnu-gcc"
+                         if [ "$(uname -m)" = "$ARCH" ]; then cands="$cands gcc"; fi ;;
         *)       cands="x86_64-linux-gnu-gcc gcc" ;;
     esac
+    [ -n "${CC:-}" ] && cands="${CC%% *}"
     for c in $cands; do
         command -v "$c" >/dev/null 2>&1 && { cc_ok=1; break; }
     done
     [ "$cc_ok" -eq 1 ] || missing="$missing ${cands%% *}"
-    for c in objcopy; do
-        command -v "$c" >/dev/null 2>&1 || command -v "aarch64-linux-gnu-$c" >/dev/null 2>&1 \
-            || missing="$missing $c"
-    done
+    case "$ARCH" in
+        aarch64|riscv64) if [ "$(uname -m)" = "$ARCH" ]; then
+                            c="${OBJCOPY:-objcopy}"
+                        else
+                            c="${OBJCOPY:-$ARCH-linux-gnu-objcopy}"
+                        fi ;;
+        *)       c="${OBJCOPY:-objcopy}" ;;
+    esac
+    command -v "${c%% *}" >/dev/null 2>&1 || missing="$missing ${c%% *}"
 
     if [ -n "$missing" ]; then
         warn "Missing build tools:$missing"
         case "$ARCH" in
             aarch64) say "Arch: pacman -S aarch64-linux-gnu-gcc gnu-efi  |  Debian: apt install gcc-aarch64-linux-gnu" ;;
+            riscv64) say "Install a RISC-V GCC toolchain, binutils 2.42 or later, and RISC-V gnu-efi development files (see README)." ;;
             *)       say "Arch: pacman -S base-devel gnu-efi  |  Debian: apt install build-essential gnu-efi" ;;
         esac
         die "cannot build without$missing (or pass --no-build to install an existing binary)"
     fi
 
     check_build_dir_writable
+}
+
+check_riscv64_image() {
+    python3 - "$1" <<'PY'
+import os
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as image:
+    dos = image.read(64)
+    if len(dos) != 64 or dos[:2] != b"MZ":
+        sys.exit(1)
+    image.seek(struct.unpack_from("<I", dos, 60)[0])
+    coff = image.read(24)
+    if len(coff) != 24 or coff[:4] != b"PE\0\0":
+        sys.exit(1)
+    machine, section_count = struct.unpack_from("<HH", coff, 4)
+    optional = image.read(struct.unpack_from("<H", coff, 20)[0])
+    if machine != 0x5064 or len(optional) < 112:
+        sys.exit(1)
+    if optional[:2] != b"\x0b\x02" or optional[68:70] != b"\x0a\x00":
+        sys.exit(1)
+    file_size = os.fstat(image.fileno()).st_size
+    if image.tell() + section_count * 40 > file_size:
+        sys.exit(1)
+    for _ in range(section_count):
+        section = image.read(40)
+        if section[:8] == b".text\0\0\0":
+            size, offset = struct.unpack_from("<II", section, 16)
+            sys.exit(0 if size and offset and offset + size <= file_size else 1)
+sys.exit(1)
+PY
 }
 
 check_build_dir_writable() {
@@ -1589,6 +1629,7 @@ setup_style
 if [ -z "$ARCH" ]; then
     case "$(uname -m)" in
         aarch64|arm64) ARCH=aarch64 ;;
+        riscv64)       ARCH=riscv64 ;;
         x86_64|amd64)  ARCH=x86_64 ;;
         *)             ARCH=x86_64 ;;
     esac
@@ -1596,7 +1637,8 @@ fi
 case "$ARCH" in
     x86_64)  EFI_NAME="visor_x64.efi" ;;
     aarch64) EFI_NAME="visor_aa64.efi" ;;
-    *)       die "unsupported --arch '$ARCH' (use x86_64 or aarch64)" ;;
+    riscv64) EFI_NAME="visor_riscv64.efi" ;;
+    *)       die "unsupported --arch '$ARCH' (use x86_64, aarch64, or riscv64)" ;;
 esac
 
 if [ "${DO_LIST_PROFILES:-0}" -eq 1 ]; then
@@ -1778,6 +1820,7 @@ efifs_name_for() {
 efifs_arch_suffix() {
     case "$ARCH" in
         aarch64) echo aa64 ;;
+        riscv64) echo riscv64 ;;
         *)       echo x64 ;;
     esac
 }
@@ -1975,7 +2018,12 @@ if [ "$DRY_RUN" -eq 0 ]; then
     [ -f "$EFI_NAME" ] || die "$EFI_NAME not found - build first or drop --no-build."
 fi
 
-if command -v objdump >/dev/null 2>&1; then
+if [ "$ARCH" = riscv64 ]; then
+    if [ "$DRY_RUN" -eq 0 ] || { [ "$DO_BUILD" -eq 0 ] && [ -f "$EFI_NAME" ]; }; then
+        command -v python3 >/dev/null 2>&1 || die "python3 is required to validate the RISC-V EFI image."
+        check_riscv64_image "$EFI_NAME" || die "$EFI_NAME is not a valid RISC-V 64-bit EFI application."
+    fi
+elif command -v objdump >/dev/null 2>&1; then
     if ! objdump -h "$EFI_NAME" 2>/dev/null | grep -q '\.text'; then
         die "$EFI_NAME looks malformed (no .text section) - refusing to install."
     fi
@@ -2212,11 +2260,15 @@ if [ "$DO_FS_DRIVERS" -ne 0 ] && [ -z "$FS_DRIVER" ]; then
             ;;
         *)
             step "Filesystem drivers"
-            if [ "$DO_FS_DRIVERS" -eq -1 ]; then
-                say "Your kernels appear to live on a '$BOOT_FS' filesystem, which UEFI cannot read."
-                DO_FS_DRIVERS="$(ask "Install the EfiFs $BOOT_FS driver so Visor can load them?")"
+            if [ "$ARCH" = riscv64 ] && [ -z "$EFIFS_URL_OVERRIDDEN" ] && [ "$EFIFS_VERSION" = "$EFIFS_DEFAULT_VERSION" ]; then
+                warn "The default EfiFs release has no pinned RISC-V drivers. Supply an RV64 driver with --fs-driver PATH."
+            else
+                if [ "$DO_FS_DRIVERS" -eq -1 ]; then
+                    say "Your kernels appear to live on a '$BOOT_FS' filesystem, which UEFI cannot read."
+                    DO_FS_DRIVERS="$(ask "Install the EfiFs $BOOT_FS driver so Visor can load them?")"
+                fi
+                [ "$DO_FS_DRIVERS" -eq 1 ] && install_efifs_driver "$BOOT_FS" || true
             fi
-            [ "$DO_FS_DRIVERS" -eq 1 ] && install_efifs_driver "$BOOT_FS" || true
             ;;
     esac
 fi

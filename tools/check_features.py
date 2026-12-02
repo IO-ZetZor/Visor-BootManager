@@ -27,7 +27,7 @@ EXAMPLE = os.path.join(ROOT, "boot.conf.example")
 SRC = os.path.join(ROOT, "src")
 STUBS = os.path.join(SRC, "stubs")
 
-ARCHES = ("x86_64", "aarch64")
+ARCHES = ("x86_64", "aarch64", "riscv64")
 
 def read(path):
     with open(path, encoding="utf-8") as fh:

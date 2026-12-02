@@ -10,6 +10,7 @@
 #else
 #include <efi.h>
 #include <efilib.h>
+#include "arch.h"
 #include "efi_helpers.h"
 
 extern EFI_SYSTEM_TABLE *ST;
@@ -473,11 +474,7 @@ static void nvsh_nvram_pass(const CHAR16 *run, int mode, int dry_run,
 
 static void nvsh_fallback_restore(const CHAR16 *run, int dry_run,
                                   nvsh_report_t *rep) {
-#if defined(__aarch64__)
-    static const CHAR16 fbpath[] = L"\\EFI\\BOOT\\BOOTAA64.EFI";
-#else
-    static const CHAR16 fbpath[] = L"\\EFI\\BOOT\\BOOTX64.EFI";
-#endif
+    static const CHAR16 fbpath[] = VISOR_EFI_FALLBACK_PATH;
     if (nvsh_paths_equal16(run, fbpath)) {
         rep->fallback_unneeded = 1;
         nsh_log(L"selfheal: already running from the fallback path");

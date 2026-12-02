@@ -204,7 +204,7 @@ quiet=0
 
 # Live hotplug: while the menu is up, Visor watches for volumes that appear
 # (a USB stick plugged in), scans them for bootable content (Windows, UKIs,
-# kernels, distro loaders, \EFI\BOOT\BOOTX64.EFI) and pops matching entries
+# kernels, distro loaders, the UEFI fallback loader) and pops matching entries
 # into the menu - the new icon fades in and the row slides over to make room.
 # Entries are pinned to the volume they were found on. 1 = on (default), 0 = off.
 #hotplug=1
@@ -758,7 +758,7 @@ background=\EFI\visor\backgrounds\default.png
 #   * captures LoaderTimeInitUSec during initialization and LoaderTimeMenuUSec
 #     when the menu first becomes interactive. LoaderTime*USec use microseconds
 #     since power-on; they are omitted when that clock origin is unavailable
-#     (including AArch64), rather than exporting wall-clock epoch timestamps.
+#     (including AArch64 and RISC-V).
 #   * exports LoaderEntries (the ordered list of menu entry identifiers, in
 #     on-screen order) and, just before handing off, LoaderEntrySelected plus
 #     LoaderTimeExecUSec when the power-on clock is available.

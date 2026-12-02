@@ -118,8 +118,8 @@ FEAT_filebrowse_STUB    := stub_filebrowse.c
 # menu_sound.c owns the boot sound and the PCM helpers rbd.c borrows, so a
 # build can have menu sounds without the easter egg's baked audio.
 # x86-only: hda.c is a fail-closed stub elsewhere, because the HDA controller
-# is x86 chipset hardware.  On aarch64 this feature would compile to nothing
-# but still cost menu_sound.c, so refuse it rather than ship a silent knob.
+# is x86 chipset hardware.  Disable the feature elsewhere so it does not
+# include unused menu_sound.c code or expose nonfunctional sound settings.
 FEAT_audio_SRC        := audio/hda.c audio/menu_sound.c
 FEAT_audio_DEPS       :=
 FEAT_audio_ARCH       := x86_64

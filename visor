@@ -31,6 +31,7 @@ real_home() {
 host_efi_name() {
     case "$(uname -m 2>/dev/null)" in
         aarch64) printf 'visor_aa64.efi\n' ;;
+        riscv64) printf 'visor_riscv64.efi\n' ;;
         *)       printf 'visor_x64.efi\n' ;;
     esac
 }
@@ -54,7 +55,7 @@ Usage:
   visor <command> [options]
 
 Commands:
-  build [make-args...]          Build visor_x64.efi
+  build [make-args...]          Build Visor's EFI binary
   install [install-args...]     Install to the ESP. Uses a source checkout when
                                 available, otherwise installs the packaged files
                                 from /usr/lib/visor (--packaged forces this)
@@ -700,7 +701,9 @@ cmd_doctor() {
     local host_arch crt0_name cc_cands cc_found=""
     case "$(uname -m 2>/dev/null)" in
         aarch64) host_arch=aarch64; crt0_name=crt0-efi-aarch64.o
-                 cc_cands="aarch64-linux-gnu-gcc" ;;
+                 cc_cands="aarch64-linux-gnu-gcc gcc" ;;
+        riscv64) host_arch=riscv64; crt0_name=crt0-efi-riscv64.o
+                 cc_cands="riscv64-linux-gnu-gcc gcc" ;;
         *)       host_arch=x86_64;  crt0_name=crt0-efi-x86_64.o
                  cc_cands="x86_64-linux-gnu-gcc gcc cc" ;;
     esac
@@ -1109,7 +1112,7 @@ cli_version() {
 
 installed_efi_path() {
     local esp="$1" candidate
-    for candidate in "$(host_efi_name)" visor_x64.efi visor_aa64.efi; do
+    for candidate in "$(host_efi_name)" visor_x64.efi visor_aa64.efi visor_riscv64.efi; do
         if [ -f "$esp/EFI/visor/$candidate" ]; then
             printf '%s/EFI/visor/%s\n' "$esp" "$candidate"
             return 0
@@ -1228,7 +1231,7 @@ find_visor_binary() {
     local esp="${1:-}" candidate=""
     if [ -n "$esp" ]; then
         esp="$(resolve_esp "$esp" || true)"
-        for candidate in visor_x64.efi visor_aa64.efi; do
+        for candidate in "$(host_efi_name)" visor_x64.efi visor_aa64.efi visor_riscv64.efi; do
             if [ -f "$esp/EFI/visor/$candidate" ]; then
                 printf '%s/EFI/visor/%s\n' "$esp" "$candidate"; return 0
             fi
@@ -1585,7 +1588,7 @@ cmd_sign() {
     local installed=""
     if [ -n "$esp" ]; then
         local candidate
-        for candidate in "$efi_name" visor_x64.efi visor_aa64.efi; do
+        for candidate in "$efi_name" visor_x64.efi visor_aa64.efi visor_riscv64.efi; do
             if [ -f "$esp/EFI/visor/$candidate" ]; then
                 installed="$esp/EFI/visor/$candidate"
                 break
@@ -1606,7 +1609,7 @@ cmd_sign() {
     fi
 
     local built
-    for built in "$source_dir/$efi_name" "$source_dir/visor_x64.efi" "$source_dir/visor_aa64.efi"; do
+    for built in "$source_dir/$efi_name" "$source_dir/visor_x64.efi" "$source_dir/visor_aa64.efi" "$source_dir/visor_riscv64.efi"; do
         if [ -f "$built" ]; then
             say "Signing $built"
             run_root sbctl sign -s "$built"
@@ -1731,6 +1734,11 @@ cmd_drivers() {
     [ -n "$name" ] || die "no EfiFs driver known for filesystem '$fstype'"
     case "$(uname -m)" in
         aarch64) arch=aa64 ;;
+        riscv64)
+            if [ -z "${EFIFS_URL:-}" ] && [ "$EFIFS_VERSION" = "$EFIFS_DEFAULT_VERSION" ]; then
+                die "the default EfiFs release has no pinned RISC-V drivers. Supply one with 'visor install --fs-driver PATH' from a source checkout."
+            fi
+            arch=riscv64 ;;
         *)       arch=x64 ;;
     esac
     driver="${name}_${arch}.efi"

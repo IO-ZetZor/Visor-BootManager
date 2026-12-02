@@ -1,4 +1,5 @@
-ARCH ?= x86_64
+HOST_ARCH := $(shell uname -m)
+ARCH ?= $(if $(filter aarch64 riscv64,$(HOST_ARCH)),$(HOST_ARCH),x86_64)
 BUILD_DIR = build
 SRC_DIR = src
 
@@ -22,22 +23,37 @@ ifeq ($(ARCH),x86_64)
   EARLY_START_SRC = $(SRC_DIR)/early_start_x86_64.S
 else ifeq ($(ARCH),aarch64)
   TARGET       ?= visor_aa64.efi
-  CC_CANDIDATES = aarch64-linux-gnu-gcc
+  CC_CANDIDATES = aarch64-linux-gnu-gcc $(if $(filter aarch64,$(HOST_ARCH)),gcc)
   ARCH_CFLAGS   = -mstrict-align
   LDS           = $(GNU_EFI_LIB)elf_aarch64_efi.lds
   ARCH_SRC      = arch/arch_aarch64.c
   GNU_EFI_INC_PREF = gnu-efi-src/inc
   EFI_OBJCOPY   = -O pei-aarch64-little --subsystem=10
-  OBJCOPY_DEF   = aarch64-linux-gnu-objcopy
+  OBJCOPY_DEF   = $(if $(filter aarch64,$(HOST_ARCH)),objcopy,aarch64-linux-gnu-objcopy)
   CRT0_NAME     = crt0-efi-aarch64.o
   RELOC_FIXUP   =
+else ifeq ($(ARCH),riscv64)
+  TARGET       ?= visor_riscv64.efi
+  CC_CANDIDATES = riscv64-linux-gnu-gcc $(if $(filter riscv64,$(HOST_ARCH)),gcc)
+  ARCH_CFLAGS   = -march=rv64gc -mabi=lp64d -mstrict-align
+  LDS           = $(GNU_EFI_LIB)/elf_riscv64_efi.lds
+  ARCH_SRC      = arch/arch_riscv64.c
+  GNU_EFI_INC_PREF = gnu-efi-src/inc
+  EFI_OBJCOPY   = -O efi-app-riscv64
+  OBJCOPY_DEF   = $(if $(filter riscv64,$(HOST_ARCH)),objcopy,riscv64-linux-gnu-objcopy)
+  CRT0_NAME     = crt0-efi-riscv64.o
+  EFI_CRT0      =
+  EARLY_START_SRC = $(SRC_DIR)/early_start_riscv64.S
+  # The GNU-EFI script leaves .sbat placement to the linker.
+  SBAT_ALIGN    = .balign 4096
+  RELOC_FIXUP   =
 else
-  $(error unsupported ARCH=$(ARCH); use x86_64 or aarch64)
+  $(error unsupported ARCH=$(ARCH); use x86_64, aarch64, or riscv64)
 endif
 
 ifeq ($(origin CC),default)
 CC := $(shell for c in $(CC_CANDIDATES); do command -v $$c 2>/dev/null && break; done)
-CC := $(if $(CC),$(CC),cc)
+CC := $(if $(CC),$(CC),$(if $(filter riscv64,$(ARCH)),riscv64-linux-gnu-gcc,cc))
 endif
 OBJCOPY ?= $(OBJCOPY_DEF)
 
@@ -64,6 +80,7 @@ CRT0        ?= $(firstword $(wildcard \
                    /usr/lib/$(ARCH)-linux-gnu/gnuefi/$(CRT0_NAME) \
                    gnu-efi/$(ARCH)/gnuefi/$(CRT0_NAME)))
 GNU_EFI_LIB ?= $(dir $(CRT0))
+EFI_CRT0    ?= $(CRT0)
 
 VERS = $(SRC_DIR)/efi.vers
 
@@ -154,7 +171,7 @@ visor_src_off := $(strip $(foreach f,$(VISOR_FEATURES_OFF),$(addprefix stubs/,$(
 SRCS = $(sort $(CORE_SRC) $(ARCH_SRC) $(visor_src_on) $(visor_src_off))
 OBJDIR = $(BUILD_DIR)/$(ARCH)
 OBJS = $(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
-EARLY_START_OBJ = $(if $(EARLY_START_SRC),$(OBJDIR)/early_start_x86_64.o)
+EARLY_START_OBJ = $(addprefix $(OBJDIR)/,$(notdir $(EARLY_START_SRC:.S=.o)))
 EARLY_DIAG_STAMP = $(OBJDIR)/.early_diag
 
 GEN_DIR = $(OBJDIR)/gen
@@ -231,6 +248,16 @@ check-reloc:
 	echo "reloc: PageRVA 0x$$va OK"
 
 check-env:
+ifeq ($(ARCH),riscv64)
+	@command -v $(firstword $(CC)) >/dev/null || { \
+	  echo "ERROR: RISC-V GCC not found. Install riscv64-linux-gnu-gcc or set CC=..."; exit 1; }
+	@$(OBJCOPY) --info 2>/dev/null | grep -q '^pei-riscv64-little$$' || { \
+	  echo "ERROR: RISC-V GNU objcopy with EFI support required (binutils 2.42 or later)."; exit 1; }
+	@test -f "$(GNU_EFI_INC)/riscv64/efibind.h" || { \
+	  echo "ERROR: RISC-V gnu-efi headers not found. Set GNU_EFI_INC=..."; exit 1; }
+	@test -f "$(LDS)" && test -f "$(GNU_EFI_LIB)/libefi.a" && test -f "$(GNU_EFI_LIB)/libgnuefi.a" || { \
+	  echo "ERROR: RISC-V gnu-efi linker script or libraries not found. Set GNU_EFI_LIB=..."; exit 1; }
+else
 	@test -n "$(GNU_EFI_INC)" || { \
 	  echo "ERROR: gnu-efi headers not found (looked in /usr/include/efi)."; \
 	  echo "  Install gnu-efi:  Arch: pacman -S gnu-efi | Debian/Ubuntu: apt install gnu-efi"; \
@@ -239,6 +266,7 @@ check-env:
 	  exit 1; }
 	@test -n "$(CRT0)" || { \
 	  echo "ERROR: $(CRT0_NAME) not found. Install/cross-build gnu-efi or set CRT0=..."; exit 1; }
+endif
 	@missing=; for s in $(visor_src_off); do \
 	  test -f "$(SRC_DIR)/$$s" || missing="$$missing $$s"; done; \
 	if [ -n "$$missing" ]; then \
@@ -303,8 +331,8 @@ $(SBAT_CSV): sbat.csv.in FORCE
 	@cmp -s $@.tmp $@ 2>/dev/null && rm -f $@.tmp || mv -f $@.tmp $@
 
 $(SBAT_OBJ): $(SBAT_CSV)
-	printf '.section .sbat, "a"\n.incbin "%s"\n' "$(SBAT_CSV)" | \
-	    $(CC) -x assembler -c - -o $@
+	printf '.section .sbat, "a"\n%s\n.incbin "%s"\n' "$(SBAT_ALIGN)" "$(SBAT_CSV)" | \
+	    $(CC) $(ARCH_CFLAGS) -x assembler -c - -o $@
 
 ifneq ($(EARLY_START_SRC),)
 # The object embeds EARLY_DIAG as a compile-time constant, so it must be
@@ -315,14 +343,14 @@ $(EARLY_DIAG_STAMP): FORCE
 	@printf '%s\n' '$(EARLY_DIAG)' > $@.tmp
 	@cmp -s $@.tmp $@ 2>/dev/null && rm -f $@.tmp || mv -f $@.tmp $@
 
-$(EARLY_START_OBJ): $(EARLY_START_SRC) $(EARLY_DIAG_STAMP)
+$(EARLY_START_OBJ): $(EARLY_START_SRC) $(if $(filter x86_64,$(ARCH)),$(EARLY_DIAG_STAMP))
 	@mkdir -p $(@D)
-	$(CC) -c -DVISOR_EARLY_DIAG=$(EARLY_DIAG) $< -o $@
+	$(CC) $(ARCH_CFLAGS) -c -DVISOR_EARLY_DIAG=$(EARLY_DIAG) $< -o $@
 endif
 
 $(TARGET): $(OBJS) $(GEN_OBJ) $(SBAT_OBJ) $(EARLY_START_OBJ)
 	@mkdir -p $(OBJDIR)
-	$(CC) $(EFI_LDFLAGS) -o $(OBJDIR)/visor.so $(EARLY_START_OBJ) $(CRT0) $(OBJS) $(GEN_OBJ) $(SBAT_OBJ) $(EFI_LDLIBS)
+	$(CC) $(ARCH_CFLAGS) $(EFI_LDFLAGS) -o $(OBJDIR)/visor.so $(EARLY_START_OBJ) $(EFI_CRT0) $(OBJS) $(GEN_OBJ) $(SBAT_OBJ) $(EFI_LDLIBS)
 	$(OBJCOPY) -j .text -j .sdata -j .data -j .rodata -j .dynamic \
 		   -j .dynsym  -j .dynstr -j .rel* -j .rela* -j .reloc -j .sbat \
 		   $(EFI_OBJCOPY) $(OBJDIR)/visor.so $(TARGET)
@@ -344,8 +372,8 @@ $(OBJDIR)/%.o: $(SRC_DIR)/%.c
 -include $(OBJS:.o=.d)
 
 clean:
-	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) visor_x64.efi visor_aa64.efi
+	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) visor_x64.efi visor_aa64.efi visor_riscv64.efi
 	rm -rf $(BUILD_DIR)
 
 install: $(TARGET)
-	./install.sh
+	./install.sh --arch $(ARCH)
