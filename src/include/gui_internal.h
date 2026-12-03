@@ -49,7 +49,7 @@ static inline INTN menu_side_inset(const gui_state_t *state) {
 }
 
 static inline UINTN default_icon_size(gui_state_t *state) {
-    return clamp_uintn(ui_base(state) / 9, 64, 128);
+    return state->icon_size ? state->icon_size : clamp_uintn(ui_base(state) / 9, 64, 128);
 }
 
 static inline UINTN default_icon_spacing(gui_state_t *state, UINTN icon_size) {
