@@ -117,6 +117,7 @@ static void fb_clear_entries(fb_t *s) {
     s->cursor = 0;
     s->scroll = 0;
     s->truncated = 0;
+    s->read_error = 0;
 }
 
 static void fb_free_volumes(fb_t *s) {
@@ -201,9 +202,9 @@ int fb_init(fb_t *s) {
     }
     efi_free_pool(hs);
 
+    if (!out) { efi_free_pool(vols); return 0; }
     s->vols = vols;
     s->vol_count = out;
-    if (s->vol_count == 0) { efi_free_pool(vols); return 0; }
     if (s->vol_cur >= s->vol_count) s->vol_cur = 0;
 
     fb_strcpy(s->path, L"\\");
@@ -246,7 +247,7 @@ int fb_list(fb_t *s) {
     fb_clear_entries(s);
 
     EFI_FILE_PROTOCOL *root = open_root_on_handle(s->vols[s->vol_cur].handle);
-    if (!root) return 0;
+    if (!root) { s->read_error = 1; return 0; }
     EFI_FILE_PROTOCOL *dir = NULL;
     EFI_STATUS os = root->Open(root, &dir, s->path, EFI_FILE_MODE_READ, 0);
     if ((EFI_ERROR(os) || !dir) && s->path[0] == '\\' && s->path[1] == 0) {
@@ -254,6 +255,7 @@ int fb_list(fb_t *s) {
     }
     if (EFI_ERROR(os) || !dir) {
         root->Close(root);
+        s->read_error = 1;
         return 0;
     }
 
@@ -264,7 +266,8 @@ int fb_list(fb_t *s) {
     int stop = 0;
 
     UINT8 sbuf[1024] __attribute__((aligned(8)));
-    for (UINTN reads = 0; reads < FB_MAX_READS && !stop; reads++) {
+    UINTN reads = 0;
+    for (; reads < FB_MAX_READS && !stop; reads++) {
         if (count >= FB_MAX_ENTRIES) { truncated = 1; break; }
         UINT8 *buf = sbuf;
         UINT8 *heap = NULL;
@@ -274,13 +277,14 @@ int fb_list(fb_t *s) {
         if (st == EFI_BUFFER_TOO_SMALL && size > sizeof(sbuf)) {
             if (size > 65536) { truncated = 1; break; }
             heap = efi_allocate_pool(size);
-            if (!heap) break;
+            if (!heap) { truncated = 1; break; }
             buf = heap;
             bufsize = size;
             st = dir->Read(dir, &size, buf);
         }
         if (EFI_ERROR(st) || size == 0) {
             if (heap) efi_free_pool(heap);
+            if (EFI_ERROR(st)) s->read_error = 1;
             break;
         }
         if (size > bufsize) size = bufsize;
@@ -300,6 +304,11 @@ int fb_list(fb_t *s) {
             if (keep) {
                 UINTN nlen = 0;
                 while (nlen < fn_max && fn[nlen]) nlen++;
+                if (nlen == fn_max) {
+                    s->read_error = 1;
+                    stop = 1;
+                    break;
+                }
                 if (nlen > 0 && nlen < FB_NAME_MAX) {
                     if (count == cap && !fb_grow(&arr, &cap, count + 1)) {
                         truncated = 1; stop = 1; break;
@@ -322,6 +331,7 @@ int fb_list(fb_t *s) {
         if (heap) efi_free_pool(heap);
         if (count >= FB_MAX_ENTRIES) truncated = 1;
     }
+    if (reads == FB_MAX_READS) truncated = 1;
 
     dir->Close(dir);
     root->Close(root);

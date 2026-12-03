@@ -32,6 +32,7 @@ typedef struct {
     UINTN cursor;
     UINTN scroll;
     int truncated;
+    int read_error;
 } fb_t;
 
 struct gui_state;
