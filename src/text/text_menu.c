@@ -5,9 +5,6 @@ static const CHAR16 *PWR_LABEL[3] = { L"Shutdown", L"Reboot", L"Firmware" };
 
 static void tm_line(UINTN row, UINTN cols, UINTN attr, const CHAR16 *text) {
     CHAR16 buf[TEXT_LINE_MAX];
-    UINTN rows = 0;
-    query_text_geometry(NULL, &rows);
-    if (rows > 1 && row >= rows) row = rows - 1;
     UINTN w = text_row_width(cols);
     UINTN tl = text ? StrLen(text) : 0;
     if (tl > w) tl = w;
@@ -78,65 +75,80 @@ void ensure_text_mode(UINTN need_w, UINTN need_h, int keep_current) {
     pick_text_mode(need_w, need_h);
 }
 
-static void tm_draw(gui_state_t *state, UINTN cols, UINTN rows, UINTN cursor, INTN remaining) {
-    UINTN n = state->entry_count;
-
-    UINTN block = 2 + (n ? (2 * n - 1) : 1) + 1 + 3 + 1 + 1;
-    UINTN top = (rows > block + 2) ? (rows - block) / 2 : 1;
-    UINTN r = top;
-
-    CHAR16 *title = (state->title && state->title[0]) ? state->title : L"Visor";
-    tm_line(r, cols, VT_TITLE, title);
-    r += 2;
-
-    if (n == 0) {
-        tm_line(r, cols, VT_DIM, L"(no boot entries found)");
-        r += 1;
+static void tm_draw_footer(gui_state_t *state, UINTN cols, UINTN rows, INTN remaining) {
+    if (rows < 2) return;
+    if (state->timeout_active && state->timeout > 0 && remaining > 0) {
+        CHAR16 foot[96];
+        SPrint(foot, sizeof(foot),
+               L"Up/Down move   Enter select   S/R/F power   booting in %ds",
+               (int)remaining);
+        tm_line(rows - 1, cols, VT_NORMAL, foot);
     } else {
-        boot_entry_t *e = state->entries;
-        for (UINTN i = 0; i < n && e; i++, e = e->next) {
+        tm_line(rows - 1, cols, VT_NORMAL,
+                L"Arrows move   PgUp/PgDn page   Enter select   S/R/F power   Esc rescue");
+    }
+}
+
+static UINTN tm_draw(gui_state_t *state, UINTN cols, UINTN rows, UINTN cursor,
+                     UINTN *first, INTN remaining) {
+    UINTN n = state->entry_count;
+    UINTN entries = n ? n : 1;
+    UINTN items = entries + 3;
+    UINTN selected = n ? cursor : cursor + 1;
+    UINTN heading = state->show_title && rows >= 3;
+    UINTN details = rows >= 4;
+    UINTN body = rows - heading - details - (rows >= 2);
+    UINTN visible = items < body ? items : body;
+    /* Keep the original spacing when every entry fits, then use compact rows. */
+    UINTN gaps = entries + heading + 1;
+    int spaced = body >= items && body - items >= gaps;
+    UINTN used = spaced ? items + gaps : visible;
+    UINTN r = (body - used + 1) / 2;
+
+    if (selected < *first) *first = selected;
+    else if (selected - *first >= visible) *first = selected - visible + 1;
+    if (*first > items - visible) *first = items - visible;
+
+    if (heading) {
+        CHAR16 *title = state->title && state->title[0] ? state->title : L"Visor";
+        tm_line(r++, cols, VT_TITLE, title);
+        if (spaced) r++;
+    }
+
+    boot_entry_t *e = *first < n ? entry_at(state, *first) : NULL;
+    for (UINTN i = *first; i < *first + visible; i++) {
+        if (i >= entries) {
+            tm_line(r++, cols, selected == i ? VT_SEL : VT_DIM, PWR_LABEL[i - entries]);
+        } else if (!n) {
+            tm_line(r++, cols, VT_DIM, L"(no boot entries found)");
+        } else if (e) {
             CHAR16 buf[160];
             entry_line(e, i, buf, sizeof(buf));
-            tm_line(r, cols, (cursor == i) ? VT_SEL : VT_NORMAL, buf);
-            r += 2;
+            tm_line(r++, cols, selected == i ? VT_SEL : VT_NORMAL, buf);
+            e = e->next;
         }
-        r -= 1;
+        if (spaced && i < entries) r++;
     }
-    r += 1;
 
-    for (UINTN p = 0; p < 3; p++) {
-        tm_line(r + p, cols, (cursor == n + p) ? VT_SEL : VT_DIM, PWR_LABEL[p]);
-    }
-    r += 3 + 1;
-
-    CHAR16 path[200];
-    path[0] = 0;
-    if (cursor < n) {
-        boot_entry_t *e = entry_at(state, cursor);
-        if (e && e->kernel_path) {
-            UINTN pl = StrLen(e->kernel_path);
+    if (details) {
+        CHAR16 path[200] = {0};
+        boot_entry_t *current = cursor < n ? entry_at(state, cursor) : NULL;
+        if (current && current->kernel_path) {
+            UINTN pl = StrLen(current->kernel_path);
             UINTN maxp = (cols > 8) ? cols - 8 : pl;
             if (pl <= maxp) {
-                SPrint(path, sizeof(path), L"%s", e->kernel_path);
+                SPrint(path, sizeof(path), L"%s", current->kernel_path);
             } else {
                 UINTN tail = maxp > 3 ? maxp - 3 : 0;
-                SPrint(path, sizeof(path), L"...%s", e->kernel_path + (pl - tail));
+                SPrint(path, sizeof(path), L"...%s", current->kernel_path + (pl - tail));
             }
         }
+        tm_line(r + spaced, cols, VT_PATH, path);
     }
-    tm_line(r, cols, VT_PATH, path);
 
-    CHAR16 foot[120];
-    if (state->timeout_active && state->timeout > 0 && remaining > 0)
-        SPrint(foot, sizeof(foot),
-               L"Up/Down move    Enter boot    S/R/F power    booting in %ds",
-               (int)remaining);
-    else
-        SPrint(foot, sizeof(foot),
-               L"Up/Down move    Enter boot    S/R/F power");
-    if (rows > 1) tm_line(rows - 1, cols, VT_NORMAL, foot);
-
+    tm_draw_footer(state, cols, rows, remaining);
     ST->ConOut->SetAttribute(ST->ConOut, VT_NORMAL);
+    return visible;
 }
 
 boot_entry_t* text_menu_run(gui_state_t *state) {
@@ -148,17 +160,16 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
     UINTN n = state->entry_count;
     UINTN total = n + 3;
 
-    UINTN need_w = StrLen(L"Up/Down move    Enter boot    S/R/F power    booting in 999s");
-    for (UINTN i = 0; i < n; i++) {
-        boot_entry_t *e = entry_at(state, i);
-        if (!e) break;
+    UINTN need_w = StrLen(L"Arrows move   PgUp/PgDn page   Enter select   S/R/F power   Esc rescue");
+    UINTN i = 0;
+    for (boot_entry_t *e = state->entries; i < n && e; i++, e = e->next) {
         CHAR16 buf[160];
         entry_line(e, i, buf, sizeof(buf));
         UINTN l = StrLen(buf);
         if (l > need_w) need_w = l;
     }
     need_w += 4;
-    UINTN need_h = (n ? (2 * n - 1) : 1) + 9;
+    UINTN need_h = 2 * (n ? n : 1) + (state->show_title ? 8 : 6);
 
     pick_text_mode(need_w, need_h);
 
@@ -173,6 +184,7 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
     state->running = 1;
 
     UINTN cursor = (n && state->selected < n) ? state->selected : 0;
+    UINTN first_visible = 0, visible = 1;
 
     BS->SetWatchdogTimer(0, 0, 0, NULL);
 
@@ -184,14 +196,20 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
 
     while (state->running) {
         INTN remaining = -1;
+        int footer_dirty = 0;
         if (state->timeout_active && state->timeout > 0) {
             UINT64 elapsed = efi_get_tick() - state->timeout_start;
             remaining = state->timeout - (INTN)(elapsed / 1000);
             if (remaining <= 0) { state->running = 0; break; }
-            if (remaining != last_remaining) { last_remaining = remaining; need_redraw = 1; }
+            if (remaining != last_remaining) { last_remaining = remaining; footer_dirty = 1; }
         }
 
-        if (need_redraw) { tm_draw(state, cols, rows, cursor, remaining); need_redraw = 0; }
+        if (need_redraw) {
+            visible = tm_draw(state, cols, rows, cursor, &first_visible, remaining);
+            need_redraw = 0;
+        } else if (footer_dirty) {
+            tm_draw_footer(state, cols, rows, remaining);
+        }
 
         status = ST->ConIn->ReadKeyStroke(ST->ConIn, &key);
         if (EFI_ERROR(status)) {
@@ -270,15 +288,31 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
         }
         else if (key.UnicodeChar == 0x00) {
             switch (key.ScanCode) {
-                case 0x01:
+                case SCAN_UP:
                     cursor = (cursor > 0) ? cursor - 1 : total - 1;
                     need_redraw = 1;
                     break;
-                case 0x02:
+                case SCAN_DOWN:
                     cursor = (cursor + 1 < total) ? cursor + 1 : 0;
                     need_redraw = 1;
                     break;
-                case 0x17:
+                case SCAN_PAGE_UP:
+                    cursor = cursor >= visible ? cursor - visible : 0;
+                    need_redraw = 1;
+                    break;
+                case SCAN_PAGE_DOWN:
+                    cursor = visible < total - cursor ? cursor + visible : total - 1;
+                    need_redraw = 1;
+                    break;
+                case SCAN_HOME:
+                    cursor = 0;
+                    need_redraw = 1;
+                    break;
+                case SCAN_END:
+                    cursor = total - 1;
+                    need_redraw = 1;
+                    break;
+                case SCAN_ESC:
                     efi_log(L"input: Esc pressed at the menu - opening options/rescue console");
                     state->action = VISOR_ACTION_RESCUE;
                     state->running = 0;
