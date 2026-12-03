@@ -430,12 +430,6 @@ fb_entry_t* fb_cursor(fb_t *s) {
     return &s->entries[s->cursor];
 }
 
-static void fb_set_override_uuid(fb_t *s, struct gui_state *gui) {
-    CHAR16 *uuid = s->vols[s->vol_cur].uuid;
-    if (gui->override_uuid) { efi_free_pool(gui->override_uuid); gui->override_uuid = NULL; }
-    if (uuid && uuid[0]) gui->override_uuid = efi_strdup(uuid);
-}
-
 int fb_boot_apply(fb_t *s, struct gui_state *gui) {
     if (!s || !gui) return 0;
     fb_entry_t *e = fb_cursor(s);
@@ -454,16 +448,24 @@ int fb_boot_apply(fb_t *s, struct gui_state *gui) {
     full[t] = 0;
 
     if (fb_is_initrd(e->name)) {
+        CHAR16 *path = efi_strdup(full);
+        if (!path) return 0;
         if (gui->override_initrd_path) efi_free_pool(gui->override_initrd_path);
-        gui->override_initrd_path = efi_strdup(full);
+        gui->override_initrd_path = path;
         gui->override_initrd_set = 1;
         return 2;
     }
 
-    if (gui->override_kernel_path) efi_free_pool(gui->override_kernel_path);
-    gui->override_kernel_path = efi_strdup(full);
-    fb_set_override_uuid(s, gui);
-    gui->override_volume = s->vols[s->vol_cur].handle;
+    CHAR16 *path = efi_strdup(full);
+    if (!path) return 0;
+
+    CHAR16 *uuid = s->vols[s->vol_cur].uuid;
+    CHAR16 *uuid_copy = uuid && uuid[0] ? efi_strdup(uuid) : NULL;
+    if (uuid && uuid[0] && !uuid_copy) {
+        efi_free_pool(path);
+        return 0;
+    }
+    CHAR16 *initrd = NULL;
 
     if (fb_is_kernel(e->name) && !fb_is_efi(e->name)) {
         for (UINTN i = 0; i < s->entry_count; i++) {
@@ -478,11 +480,24 @@ int fb_boot_apply(fb_t *s, struct gui_state *gui) {
             if (k == 0 || ip[k-1] != '\\') ip[k++] = '\\';
             for (UINTN j = 0; j < cn; j++) ip[k++] = cand->name[j];
             ip[k] = 0;
-            if (gui->override_initrd_path) efi_free_pool(gui->override_initrd_path);
-            gui->override_initrd_path = efi_strdup(ip);
-            gui->override_initrd_set = 1;
+            initrd = efi_strdup(ip);
+            if (!initrd) {
+                efi_free_pool(uuid_copy);
+                efi_free_pool(path);
+                return 0;
+            }
             break;
         }
+    }
+    efi_free_pool(gui->override_kernel_path);
+    efi_free_pool(gui->override_uuid);
+    gui->override_kernel_path = path;
+    gui->override_uuid = uuid_copy;
+    gui->override_volume = s->vols[s->vol_cur].handle;
+    if (initrd) {
+        efi_free_pool(gui->override_initrd_path);
+        gui->override_initrd_path = initrd;
+        gui->override_initrd_set = 1;
     }
     return 1;
 }
