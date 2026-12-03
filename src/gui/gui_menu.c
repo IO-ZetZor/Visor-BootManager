@@ -1,22 +1,85 @@
 /* gui_menu.c - entry row layout and the main menu paint */
 #include "gui_internal.h"
 
-static UINTN entry_name_cap(gui_state_t *state, UINTN n, UINTN isp,
-                            UINTN max_ei) {
-    if (!n) return 0;
-    UINTN width = state->screen_width;
-    UINTN edge = clamp_uintn(width / 40, 8, 32);
-    UINTN gaps = n > 1 ? (n - 1) * isp : 0;
-    UINTN nav = 0;
-    if (state->entry_count > n) {
-        UINTN csz = max_ei / 2; if (csz < 18) csz = 18;
-        UINTN gap = isp ? isp : 24;
-        nav = 2 * (gap + csz);
-        if (nav > width / 2) nav = width / 2;
+static UINTN menu_page_size(gui_state_t *state) {
+    UINTN fit = clamp_uintn(state->screen_width / 52, 1, 32);
+    return clamp_uintn(state->per_page ? state->per_page : 3, 1, fit);
+}
+
+static UINTN menu_max_icon(gui_state_t *state) {
+    UINTN size = menu_icon_size(state, NULL, default_icon_size(state));
+    for (boot_entry_t *e = state->entries; e; e = e->next) {
+        UINTN icon = menu_icon_size(state, e, size);
+        if (icon > size) size = icon;
     }
-    if (width <= gaps + 2 * edge + nav)
-        return width / n ? width / n : 1;
-    return (width - gaps - 2 * edge - nav) / n;
+    return size;
+}
+
+static UINTN menu_name_size(gui_state_t *state) {
+    if (state->name_size) return state->name_size;
+    return ui_base(state) <= 540 ? 16 : default_name_px(state);
+}
+
+static UINTN row_center_y(gui_state_t *state, UINTN max_ei, UINTN name_px) {
+    if (state->icon_y) return state->icon_y;
+    INTN center = (INTN)state->screen_height / 2;
+    INTN half = (INTN)max_ei / 2;
+    INTN above = half + 16;
+    INTN below = half + 34 + (INTN)state->underline_thickness + (INTN)name_px;
+    if (power_on_top(state) || center + below <= state->pwr_y0 - 8)
+        return (UINTN)center;
+    INTN adjusted = state->pwr_y0 - 8 - below;
+    INTN hx, hy, hw, hh;
+    INTN header_end = header_box(state, &hx, &hy, &hw, &hh) ? hy + hh : 0;
+    if (adjusted - above < header_end + 12) return (UINTN)center;
+    return (UINTN)adjusted;
+}
+
+static UINTN row_width(gui_state_t *state, UINTN max_ei, UINTN name_px) {
+    INTN w = (INTN)state->screen_width;
+    INTN center_y = (INTN)row_center_y(state, max_ei, name_px);
+    INTN top = center_y - (INTN)max_ei / 2 - 16;
+    INTN bottom = center_y + (INTN)max_ei / 2 + 34 +
+                  (INTN)state->underline_thickness + (INTN)name_px;
+    INTN edge = (INTN)clamp_uintn(state->screen_width / 40, 8, 32);
+    for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
+        if (state->pwr_w[i] <= 0 || state->pwr_y[i] >= bottom ||
+            state->pwr_y[i] + state->pwr_h[i] <= top)
+            continue;
+        INTN occupied = state->pwr_x[i] < w / 2 ? state->pwr_x[i] + state->pwr_w[i]
+                                                : w - state->pwr_x[i];
+        if (occupied + 14 > edge) edge = occupied + 14;
+    }
+    if (edge > w / 3) edge = w / 3;
+    return (UINTN)(w - 2 * edge);
+}
+
+static UINTN nav_gap(UINTN spacing) {
+    return clamp_uintn(spacing / 2, 6, 20);
+}
+
+static UINTN row_spacing(gui_state_t *state, UINTN icon_size, UINTN width) {
+    UINTN preferred = state->icon_spacing ? state->icon_spacing
+                                          : default_icon_spacing(state, icon_size);
+    UINTN n = menu_page_size(state);
+    if (n > state->entry_count) n = state->entry_count;
+    UINTN limit = n > 1 ? width / (2 * n) : width;
+    return preferred < limit ? preferred : limit;
+}
+
+static UINTN entry_name_cap(gui_state_t *state, UINTN n, UINTN spacing,
+                            UINTN max_ei, UINTN name_px) {
+    if (!n) return 1;
+    UINTN width = row_width(state, max_ei, name_px);
+    UINTN reserved = (n - 1) * spacing;
+    if (state->entry_count > menu_page_size(state))
+        reserved += 2 * (nav_gap(spacing) + 32);
+    return width > reserved + n ? (width - reserved) / n : 1;
+}
+
+static UINTN row_icon_size(gui_state_t *state, boot_entry_t *e, UINTN base, UINTN cap) {
+    UINTN size = menu_icon_size(state, e, base);
+    return size < cap ? size : cap;
 }
 
 static UINTN entry_slot_width(gui_state_t *state, boot_entry_t *e,
@@ -31,26 +94,17 @@ static UINTN entry_slot_width(gui_state_t *state, boot_entry_t *e,
 }
 
 static void calc_row_layout(gui_state_t *state, UINTN start, UINTN n,
-                            UINTN sel_local, UINTN is, UINTN isp, UINTN name_px,
+                            UINTN sel_local, UINTN is, UINTN isp, UINTN name_px, UINTN name_cap,
                             UINTN *total_w, INTN *sel_left, UINTN *sel_ei) {
     UINTN x = 0;
     boot_entry_t *e = entry_at(state, start);
-    UINTN max_ei = is;
-    for (UINTN i = 0; i < n && e; i++) {
-        UINTN ei = menu_icon_size(state, e, is);
-        if (ei > max_ei) max_ei = ei;
-        e = e->next;
-    }
-    e = entry_at(state, start);
-    UINTN name_cap = entry_name_cap(state, n, isp, max_ei);
-
     *total_w = 0;
     *sel_left = 0;
     *sel_ei = is;
 
     for (UINTN i = 0; i < n && e; i++) {
         if (i) x += isp;
-        UINTN ei = menu_icon_size(state, e, is);
+        UINTN ei = row_icon_size(state, e, is, name_cap);
         UINTN slot_w = entry_slot_width(state, e, ei, name_px, name_cap);
         if (i == sel_local) {
             *sel_left = (INTN)x + (INTN)(slot_w - ei) / 2;
@@ -63,17 +117,19 @@ static void calc_row_layout(gui_state_t *state, UINTN start, UINTN n,
 }
 
 UINTN visible_row_width(gui_state_t *state) {
-    UINTN per_page = state->per_page ? state->per_page : 3;
+    UINTN per_page = menu_page_size(state);
     UINTN page_start = (state->selected / per_page) * per_page;
     UINTN n = state->entry_count > page_start ? state->entry_count - page_start : 0;
     if (n > per_page) n = per_page;
     if (!n) return 0;
     UINTN is  = menu_icon_size(state, NULL, default_icon_size(state));
-    UINTN isp = state->icon_spacing ? state->icon_spacing : default_icon_spacing(state, is);
-    UINTN name_px = state->name_size ? state->name_size : default_name_px(state);
+    UINTN name_px = menu_name_size(state);
+    UINTN max_ei = menu_max_icon(state);
+    UINTN isp = row_spacing(state, is, row_width(state, max_ei, name_px));
+    UINTN cap = entry_name_cap(state, n, isp, max_ei, name_px);
     UINTN w = 0, sei = is;
     INTN  sl = 0;
-    calc_row_layout(state, page_start, n, 0, is, isp, name_px, &w, &sl, &sei);
+    calc_row_layout(state, page_start, n, 0, is, isp, name_px, cap, &w, &sl, &sei);
     return w;
 }
 
@@ -86,7 +142,7 @@ void gui_entries_added(gui_state_t *state, boot_entry_t *head,
     state->hp_removal = 0;
     if (state->selected >= count) state->selected = 0;
 
-    UINTN per_page = state->per_page ? state->per_page : 3;
+    UINTN per_page = menu_page_size(state);
     UINTN page_start = (state->selected / per_page) * per_page;
     UINTN old_n = (old_count > page_start) ? old_count - page_start : 0;
     if (old_n > per_page) old_n = per_page;
@@ -97,14 +153,17 @@ void gui_entries_added(gui_state_t *state, boot_entry_t *head,
         return;
 
     UINTN is  = menu_icon_size(state, NULL, default_icon_size(state));
-    UINTN isp = state->icon_spacing ? state->icon_spacing : default_icon_spacing(state, is);
-    UINTN name_px = state->name_size ? state->name_size : default_name_px(state);
+    UINTN name_px = menu_name_size(state);
+    UINTN max_ei = menu_max_icon(state);
+    UINTN isp = row_spacing(state, is, row_width(state, max_ei, name_px));
     UINTN old_w = 0, new_w = 0, sei = is;
     INTN  sl = 0;
     if (old_n)
         calc_row_layout(state, page_start, old_n, 0, is, isp, name_px,
+                        entry_name_cap(state, old_n, isp, max_ei, name_px),
                         &old_w, &sl, &sei);
     calc_row_layout(state, page_start, new_n, 0, is, isp, name_px,
+                    entry_name_cap(state, new_n, isp, max_ei, name_px),
                     &new_w, &sl, &sei);
 
     state->hp_first = first;
@@ -123,7 +182,7 @@ void gui_entries_removed(gui_state_t *state, boot_entry_t *head,
 
     if (!gui_animation_on(state) || !count) return;
 
-    UINTN per_page = state->per_page ? state->per_page : 3;
+    UINTN per_page = menu_page_size(state);
     UINTN page_start = (state->selected / per_page) * per_page;
 
     if (gap < page_start || gap >= page_start + per_page) return;
@@ -151,8 +210,8 @@ static void draw_page(gui_state_t *state, UINTN start, UINTN n, UINTN sel_local,
 
     UINTN total_w = 0, sel_ei = is;
     INTN  sel_left = 0;
-    UINTN name_cap = entry_name_cap(state, n, isp, max_ei);
-    calc_row_layout(state, start, n, sel_local, is, isp, name_px,
+    UINTN name_cap = entry_name_cap(state, n, isp, max_ei, name_px);
+    calc_row_layout(state, start, n, sel_local, is, isp, name_px, name_cap,
                     &total_w, &sel_left, &sel_ei);
     UINTN start_x = (state->screen_width > total_w) ? (state->screen_width - total_w) / 2 : 0;
     sel_left += (INTN)start_x;
@@ -182,7 +241,7 @@ static void draw_page(gui_state_t *state, UINTN start, UINTN n, UINTN sel_local,
     UINTN x = start_x;
     for (UINTN i = 0; i < n && e; i++) {
         if (i) x += isp;
-        UINTN ei = menu_icon_size(state, e, is);
+        UINTN ei = row_icon_size(state, e, is, name_cap);
         UINTN slot_w = entry_slot_width(state, e, ei, name_px, name_cap);
         UINTN icon_x = x + (slot_w - ei) / 2;
         UINTN iy = (icon_cy > ei / 2) ? icon_cy - ei / 2 : 0;
@@ -215,24 +274,22 @@ static void draw_page(gui_state_t *state, UINTN start, UINTN n, UINTN sel_local,
 }
 
 static void draw_chevrons(gui_state_t *state, UINTN page, UINTN per_page,
-                          UINTN start_x, UINTN total_w, UINTN isp,
+                          UINTN start_x, UINTN total_w, UINTN spacing,
                           UINTN max_ei, UINTN icon_cy, INTN master) {
-    UINTN csz = max_ei / 2; if (csz < 18) csz = 18;
-    INTN  cy  = (INTN)icon_cy - (INTN)csz / 2;
-    INTN  gap = (INTN)(isp ? isp : 24);
-    color_t cc = { state->name_color.r * 7 / 10,
-                   state->name_color.g * 7 / 10,
-                   state->name_color.b * 7 / 10 };
-    if (page > 0) {
-        CHAR16 lt[] = L"<";
-        UINTN cw = text_width_px(lt, csz);
-        INTN lx = (INTN)start_x - gap - (INTN)cw;
-        if (lx < 0) lx = 0;
-        draw_text_px_a(state, lt, lx, cy, cc, csz, master);
-    }
-    if ((page + 1) * per_page < state->entry_count) {
-        CHAR16 gt[] = L">";
-        draw_text_px_a(state, gt, (INTN)(start_x + total_w) + gap, cy, cc, csz, master);
+    UINTN px = clamp_uintn(max_ei / 2, 18, 32);
+    INTN gap = (INTN)nav_gap(spacing);
+    const UINTN width = 32;
+    INTN y = (INTN)icon_cy - (INTN)width / 2;
+    INTN left = (INTN)start_x - gap - (INTN)width;
+    INTN right = (INTN)(start_x + total_w) + gap;
+    const CHAR16 *labels[] = { L"<", L">" };
+    const int shown[] = { page > 0, (page + 1) * per_page < state->entry_count };
+    const INTN x[] = { left > 0 ? left : 0, right };
+    for (UINTN i = 0; i < 2; i++) {
+        if (!shown[i]) continue;
+        UINTN tw = text_width_px((CHAR16 *)labels[i], px);
+        draw_text_px_a(state, (CHAR16 *)labels[i], x[i] + ((INTN)width - (INTN)tw) / 2,
+                       y + ((INTN)width - (INTN)px) / 2, state->name_color, px, master);
     }
 }
 
@@ -514,37 +571,28 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         state->clock_drawn = 0;
     }
 
-    UINTN is      = menu_icon_size(state, NULL, default_icon_size(state));
-    UINTN isp     = state->icon_spacing ? state->icon_spacing : default_icon_spacing(state, is);
+    UINTN is = menu_icon_size(state, NULL, default_icon_size(state));
+    UINTN name_px = menu_name_size(state);
+    UINTN max_ei = menu_max_icon(state);
+    UINTN isp = row_spacing(state, is, row_width(state, max_ei, name_px));
 
-    UINTN per_page = state->per_page ? state->per_page : 3;
+    UINTN per_page = menu_page_size(state);
     UINTN page = state->entry_count ? state->selected / per_page : 0;
     UINTN page_start = page * per_page;
     UINTN page_n = state->entry_count - page_start;
     if (page_n > per_page) page_n = per_page;
     UINTN sel_local = state->selected - page_start;
 
-    UINTN max_ei = is;
-    {
-        boot_entry_t *e = state->entries;
-        for (UINTN i = 0; i < state->entry_count && e; i++) {
-            UINTN ei = menu_icon_size(state, e, is);
-            if (ei > max_ei) max_ei = ei;
-            e = e->next;
-        }
-    }
-
-    UINTN icon_cy = state->icon_y ? state->icon_y : state->screen_height / 2;
+    UINTN name_cap = entry_name_cap(state, page_n, isp, max_ei, name_px);
+    UINTN icon_cy = row_center_y(state, max_ei, name_px);
     UINTN row_top = (icon_cy > max_ei / 2) ? icon_cy - max_ei / 2 : 0;
 
-    UINTN name_px = state->name_size ? state->name_size : default_name_px(state);
     UINTN ul_th   = state->underline_thickness ? state->underline_thickness : 4;
     INTN  pad     = 16;
 
     UINTN total_w = 0, sel_ei = is;
     INTN  sel_left = 0;
-    UINTN name_cap = entry_name_cap(state, page_n, isp, max_ei);
-    calc_row_layout(state, page_start, page_n, sel_local, is, isp, name_px,
+    calc_row_layout(state, page_start, page_n, sel_local, is, isp, name_px, name_cap,
                     &total_w, &sel_left, &sel_ei);
     UINTN start_x = (state->screen_width > total_w) ? (state->screen_width - total_w) / 2 : 0;
     sel_left += (INTN)start_x;
@@ -760,7 +808,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
     state->hit_n = 0;
     for (UINTN i = 0; i < page_n && entry; i++) {
         if (i) x += isp;
-        UINTN ei = menu_icon_size(state, entry, is);
+        UINTN ei = row_icon_size(state, entry, is, name_cap);
         UINTN slot_w = entry_slot_width(state, entry, ei, name_px, name_cap);
         UINTN icon_x = x + (slot_w - ei) / 2;
         UINTN iy = (icon_cy > ei / 2) ? icon_cy - ei / 2 : 0;

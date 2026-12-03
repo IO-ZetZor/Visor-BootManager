@@ -294,8 +294,8 @@ quiet=0
 # name above the path. (alias: centre_info)
 #center_info=0
 
-# How many entries fit on one page. When more exist, chevrons appear and paging
-# cross-fades at anim_speed. Default 3.
+# Maximum entries per page. Narrow displays may fit fewer. When more exist,
+# chevrons indicate additional pages. Default 3.
 #entries_per_page=3
 
 # Corner radius (in pixels) of the selection highlight / frost box. 0 = built-in
