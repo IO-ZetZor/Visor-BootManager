@@ -542,6 +542,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
 
     layout_power(state);
     state->page_hit[0] = state->page_hit[1] = (gui_rect_t){0};
+    for (UINTN i = 0; i < 4; i++) state->alternate_hit[i] = (gui_rect_t){0};
 
     UINTN px = state->screen_width * state->screen_height;
     int building = (!state->scene_cache) || (!state->scene_valid);
@@ -922,6 +923,9 @@ void gui_draw_menu(gui_state_t *state, int partial) {
             draw_center_info(state, se, ci_top, name_px, 255);
         }
     }
+
+    if (ci_e && (state->version_mode || state->snap_mode) && !state->ver_fading)
+        draw_alternate_buttons(state, ci_e);
 
     state->prev_focus = state->focus;
     state->prev_page = page;

@@ -149,7 +149,6 @@ void draw_help_overlay(gui_state_t *state) {
         { L"F", L"Open firmware setup" },
         { L"Esc", panel_open ? L"Return to entry" : L"Open options / rescue" },
     };
-    const key_hint_t close[] = { { L"Esc / H / ?", L"close help" } };
 
     card_t c;
     card_metrics(state, &c);
@@ -161,8 +160,9 @@ void draw_help_overlay(gui_state_t *state) {
         if (width > key_width) key_width = width;
         count++;
     }
+    INTN buttons_h = (INTN)c.small_px + 14;
     INTN height = c.pad + (INTN)c.title_px + 24
-                + (INTN)count * card_row_h(body_px) + 8 + card_hints_h(&c) + c.pad / 2;
+                + (INTN)count * card_row_h(body_px) + 12 + buttons_h + c.pad / 2;
     fill_rect_alpha(state, 0, 0, state->screen_width, state->screen_height, COLOR_BLACK, 175);
     card_open(state, &c, 560, height);
     c.body_px = body_px;
@@ -171,7 +171,14 @@ void draw_help_overlay(gui_state_t *state) {
     card_rule(state, &c);
     for (UINTN i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
         if (rows[i].key) card_row(state, &c, rows[i].key, rows[i].label);
-    card_hints(state, &c, close, sizeof(close) / sizeof(close[0]));
+    const CHAR16 *buttons[] = {
+        VISOR_HAS_FILEBROWSE && !panel_open ? L"Browse files" : NULL,
+        has_panels ? L"Cycle panels" : NULL,
+        L"Close (Esc)"
+    };
+    panel_buttons(state, state->help_hit, buttons, 3, c.x + c.pad,
+                  c.y + c.h - c.pad / 2 - buttons_h, c.w - 2 * c.pad,
+                  buttons_h, c.small_px, 1);
 }
 
 static UINTN center_info_width(gui_state_t *state, UINTN tenths) {
@@ -320,6 +327,87 @@ void v_cycle_engage(gui_state_t *state, int what) {
         state->ver_dir = -1; state->ver_frame = 0; state->ver_fading = 1;
         state->ver_next = what;
     }
+}
+
+void open_alternate(gui_state_t *state) {
+    boot_entry_t *e = entry_at(state, state->selected);
+    v_log_press(state, e);
+    if (state->focus == FOCUS_ENTRIES && e && (e->deploy_count > 1 || e->snap_count)) {
+        state->timeout_active = 0;
+        v_cycle_engage(state, v_cycle_next(state));
+    }
+}
+
+void move_alternate(gui_state_t *state, int step) {
+    boot_entry_t *e = entry_at(state, state->selected);
+    if (!e) return;
+    int snap = state->snap_mode;
+    UINTN *selection = snap ? &e->snap_sel : &e->deploy_sel;
+    UINTN count = snap ? e->snap_count : e->deploy_count;
+    if (step < 0 && *selection > 0) (*selection)--;
+    else if (step > 0 && *selection + 1 < count) (*selection)++;
+    else return;
+    if (!snap) apply_deploy(e);
+}
+
+void close_alternate(gui_state_t *state) {
+    boot_entry_t *e = entry_at(state, state->selected);
+    if (state->version_mode && e) {
+        e->deploy_sel = e->deploy_default;
+        apply_deploy(e);
+    }
+    if (state->center_info || !gui_animation_on(state)) {
+        state->version_mode = state->snap_mode = 0;
+        state->ver_fading = state->ver_next = 0;
+    } else {
+        state->ver_what = state->snap_mode ? 2 : 1;
+        state->ver_dir = -1;
+        state->ver_frame = 0;
+        state->ver_fading = 1;
+        state->ver_next = 0;
+    }
+}
+
+int boot_alternate(gui_state_t *state) {
+    boot_entry_t *e = entry_at(state, state->selected);
+    if (!e) return 0;
+    if (state->snap_mode) {
+        if (e->snap_sel >= e->snap_count) return 0;
+        snapshot_t *s = &e->snapshots[e->snap_sel];
+        CHAR16 *cmdline = s->cmdline ? efi_strdup(s->cmdline) : NULL;
+        CHAR16 *kernel = s->kernel ? efi_strdup(s->kernel) : NULL;
+        CHAR16 *initrd = s->initrd ? efi_strdup(s->initrd) : NULL;
+        if ((s->cmdline && !cmdline) || (s->kernel && !kernel) || (s->initrd && !initrd)) {
+            if (cmdline) efi_free_pool(cmdline);
+            if (kernel) efi_free_pool(kernel);
+            if (initrd) efi_free_pool(initrd);
+            efi_log(L"Cannot allocate snapshot boot options");
+            return 0;
+        }
+        if (state->override_cmdline) efi_free_pool(state->override_cmdline);
+        if (state->override_kernel_path) efi_free_pool(state->override_kernel_path);
+        if (state->override_initrd_path) efi_free_pool(state->override_initrd_path);
+        state->override_cmdline = cmdline;
+        state->override_kernel_path = kernel;
+        state->override_initrd_path = initrd;
+        state->override_initrd_set = initrd != NULL;
+    }
+    state->action = VISOR_ACTION_BOOT;
+    return 1;
+}
+
+void draw_alternate_buttons(gui_state_t *state, boot_entry_t *e) {
+    UINTN selected = state->snap_mode ? e->snap_sel : e->deploy_sel;
+    UINTN count = state->snap_mode ? e->snap_count : e->deploy_count;
+    const CHAR16 *buttons[] = {
+        L"Close", selected ? L"Previous" : NULL,
+        selected + 1 < count ? L"Next" : NULL, L"Boot"
+    };
+    INTN width = (INTN)center_info_width(state, 7);
+    if (width > 440) width = 440;
+    panel_buttons(state, state->alternate_hit, buttons, 4,
+                  ((INTN)state->screen_width - width) / 2,
+                  (INTN)state->screen_height - 41, width, 28, 14, 1);
 }
 
 static const CHAR16* deploy_role_str(int role) {

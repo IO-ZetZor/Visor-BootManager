@@ -191,6 +191,13 @@ void draw_help_overlay(gui_state_t *state);
 void panel_buttons(gui_state_t *state, gui_rect_t *buttons,
                    const CHAR16 *const *labels, UINTN count,
                    INTN x, INTN y, INTN w, INTN h, UINTN px, int paint);
+enum { HELP_BROWSE, HELP_ALTERNATES, HELP_CLOSE };
+enum { ALT_CLOSE, ALT_PREVIOUS, ALT_NEXT, ALT_BOOT };
+void move_alternate(gui_state_t *state, int step);
+int boot_alternate(gui_state_t *state);
+void close_alternate(gui_state_t *state);
+void open_alternate(gui_state_t *state);
+void draw_alternate_buttons(gui_state_t *state, boot_entry_t *e);
 void scene_restore_band(gui_state_t *state, INTN y, INTN h);
 #define A_CARDX 0
 #define A_CARDA 1

@@ -120,7 +120,8 @@ boot_entry_t* gui_run(gui_state_t *state) {
 
         if (need_redraw) {
             INTN ghost_y = cursor_lift(state);
-            if (state->help_open || cap_overlay_live(state)) full_redraw = 1;
+            if (state->help_open || cap_overlay_live(state) ||
+                state->version_mode || state->snap_mode) full_redraw = 1;
             gui_draw_menu(state, !full_redraw);
             if (state->editing) draw_editor_overlay(state);
 
@@ -219,6 +220,16 @@ boot_entry_t* gui_run(gui_state_t *state) {
                     (key.UnicodeChar == 0 && key.ScanCode == SCAN_ESC)) {
                     state->help_open = 0;
                     need_redraw = full_redraw = 1;
+                } else if (VISOR_HAS_FILEBROWSE && !state->version_mode && !state->snap_mode &&
+                           (key.UnicodeChar == 'b' || key.UnicodeChar == 'B')) {
+                    state->help_open = 0;
+                    open_browser(state);
+                    need_redraw = full_redraw = 1;
+                } else if (key.UnicodeChar == 'v' || key.UnicodeChar == 'V') {
+                    state->focus = FOCUS_ENTRIES;
+                    state->help_open = 0;
+                    open_alternate(state);
+                    need_redraw = full_redraw = 1;
                 }
                 continue;
             }
@@ -301,53 +312,24 @@ boot_entry_t* gui_run(gui_state_t *state) {
             }
 
             if (state->version_mode || state->snap_mode) {
-                boot_entry_t *se = entry_at(state, state->selected);
-                int snap = state->snap_mode;
                 CHAR16 vu = key.UnicodeChar;
                 if (vu >= 'a' && vu <= 'z') vu -= 32;
                 if (vu == 'V') {
-                    v_log_press(state, se);
-                    v_cycle_engage(state, v_cycle_next(state));
-                    need_redraw = 1; full_redraw = 1;
-                } else if (key.UnicodeChar == 0x0D) {
-                    if (snap && se && se->snap_count > 0) {
-                        snapshot_t *s = &se->snapshots[se->snap_sel];
-                        if (state->override_cmdline) { efi_free_pool(state->override_cmdline); state->override_cmdline = NULL; }
-                        if (state->override_kernel_path) { efi_free_pool(state->override_kernel_path); state->override_kernel_path = NULL; }
-                        if (state->override_initrd_path) { efi_free_pool(state->override_initrd_path); state->override_initrd_path = NULL; }
-                        state->override_initrd_set = 0;
-                        state->override_cmdline = s->cmdline ? efi_strdup(s->cmdline) : NULL;
-                        if (s->kernel) { state->override_kernel_path = efi_strdup(s->kernel); }
-                        if (s->initrd) { state->override_initrd_path = efi_strdup(s->initrd);
-                                         state->override_initrd_set = 1; }
+                    open_alternate(state);
+                    need_redraw = full_redraw = 1;
+                } else if (vu == 0x0D) {
+                    if (boot_alternate(state)) {
+                        state->running = 0;
+                        break;
                     }
-                    state->running = 0;
-                } else if (key.UnicodeChar == 0x1B ||
-                           (key.UnicodeChar == 0x00 && key.ScanCode == 0x17)) {
-                    if (!snap && se) { se->deploy_sel = se->deploy_default; apply_deploy(se); }
-                    if (state->center_info || !gui_animation_on(state)) {
-                        state->version_mode = 0; state->snap_mode = 0;
-                        state->ver_fading = 0; state->ver_next = 0;
-                    } else {
-                        state->ver_what = snap ? 2 : 1;
-                        state->ver_dir = -1; state->ver_frame = 0; state->ver_fading = 1;
-                        state->ver_next = 0;
-                    }
-                    need_redraw = 1; full_redraw = 1;
-                } else if (key.UnicodeChar == 0x00 &&
-                           (key.ScanCode == 0x04 || (snap && key.ScanCode == 0x01))) {
-                    if (snap) {
-                        if (se && se->snap_sel > 0) { se->snap_sel--; need_redraw = 1; full_redraw = 1; }
-                    } else if (se && se->deploy_sel > 0) {
-                        se->deploy_sel--; apply_deploy(se); need_redraw = 1; full_redraw = 1;
-                    }
-                } else if (key.UnicodeChar == 0x00 &&
-                           (key.ScanCode == 0x03 || (snap && key.ScanCode == 0x02))) {
-                    if (snap) {
-                        if (se && se->snap_sel + 1 < se->snap_count) { se->snap_sel++; need_redraw = 1; full_redraw = 1; }
-                    } else if (se && se->deploy_sel + 1 < se->deploy_count) {
-                        se->deploy_sel++; apply_deploy(se); need_redraw = 1; full_redraw = 1;
-                    }
+                } else if (vu == 0x1B || (vu == 0 && key.ScanCode == SCAN_ESC)) {
+                    close_alternate(state);
+                    need_redraw = full_redraw = 1;
+                } else if (vu == 0 &&
+                           (key.ScanCode == SCAN_LEFT || key.ScanCode == SCAN_RIGHT ||
+                            (state->snap_mode && (key.ScanCode == SCAN_UP || key.ScanCode == SCAN_DOWN)))) {
+                    move_alternate(state, (key.ScanCode == SCAN_LEFT || key.ScanCode == SCAN_UP) ? -1 : 1);
+                    need_redraw = full_redraw = 1;
                 } else if (vu == 'S') { state->action = VISOR_ACTION_SHUTDOWN; state->running = 0; }
                 else if (vu == 'R') { state->action = VISOR_ACTION_REBOOT; state->running = 0; }
                 else if (vu == 'F') { state->action = VISOR_ACTION_FIRMWARE; state->running = 0; }
@@ -358,18 +340,8 @@ boot_entry_t* gui_run(gui_state_t *state) {
             if (uc >= 'a' && uc <= 'z') uc -= 32;
 
             if (uc == 'V') {
-                boot_entry_t *se = entry_at(state, state->selected);
-                v_log_press(state, se);
-                if (state->focus == FOCUS_ENTRIES && se &&
-                    (se->deploy_count > 1 || se->snap_count > 0)) {
-                    v_cycle_engage(state, v_cycle_next(state));
-                    need_redraw = 1; full_redraw = 1;
-                } else if (state->focus != FOCUS_ENTRIES)
-                    efi_log(L"input: V ignored because power actions have focus");
-                else if (!se)
-                    efi_log(L"input: V ignored because no boot entry is selected");
-                else
-                    efi_log(L"input: V ignored because the entry has no alternate deployments or snapshots");
+                open_alternate(state);
+                need_redraw = full_redraw = 1;
             }
             else if (uc == 'E') {
                 if (state->focus == FOCUS_ENTRIES && state->editor_enabled && state->entry_count > 0) {
@@ -456,7 +428,7 @@ boot_entry_t* gui_run(gui_state_t *state) {
         }
 
         if (state->hotplug_poll && !state->editing && !state->help_open &&
-            !browse_active(state) &&
+            !browse_active(state) && !state->version_mode && !state->snap_mode &&
             !state->page_anim && !state->hp_anim && !state->anim_active &&
             !cap_overlay_live(state)) {
             UINT64 now = efi_get_tick();

@@ -405,7 +405,7 @@ typedef struct gui_state {
     INTN    hit_x[32], hit_y[32], hit_w[32], hit_h[32];
     UINTN   hit_idx[32];
     int     hit_n;
-    gui_rect_t page_hit[2];
+    gui_rect_t page_hit[2], help_hit[3], alternate_hit[4];
 
     int     cap_mode;
     UINT64  cap_start_ms;

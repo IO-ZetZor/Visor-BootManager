@@ -233,28 +233,18 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
     if (moved) state->cursor_active = 1;
 
     if (state->help_open) {
-        if (clicked &&
-            point_in(state->cursor_x, state->cursor_y, state->pwr_x[POWER_HELP],
-                     state->pwr_y[POWER_HELP], state->pwr_w[POWER_HELP], state->pwr_h[POWER_HELP])) {
+        if (!clicked) return moved ? 2 : 0;
+        if (rect_contains(&state->help_hit[HELP_BROWSE], x, y)) {
             state->help_open = 0;
-            *menu_redraw = 1;
+            open_browser(state);
+        } else if (rect_contains(&state->help_hit[HELP_ALTERNATES], x, y)) {
+            state->help_open = 0;
+            state->focus = FOCUS_ENTRIES;
+            open_alternate(state);
+        } else if (rect_contains(&state->help_hit[HELP_CLOSE], x, y)) {
+            state->help_open = 0;
         }
-        if (moved) state->cursor_active = 1;
-        return moved ? 2 : 0;
-    }
-
-    if (state->version_mode || state->snap_mode) {
-        boot_entry_t *se = entry_at(state, state->selected);
-        if (state->snap_mode) {
-            if (se && se->snap_count > 0) {
-                if (scroll > 0 && se->snap_sel + 1 < se->snap_count) { se->snap_sel++; *menu_redraw = 1; }
-                else if (scroll < 0 && se->snap_sel > 0) { se->snap_sel--; *menu_redraw = 1; }
-            }
-        } else if (se && se->deploy_count > 1) {
-            if (scroll > 0 && se->deploy_sel + 1 < se->deploy_count) { se->deploy_sel++; apply_deploy(se); *menu_redraw = 1; }
-            else if (scroll < 0 && se->deploy_sel > 0) { se->deploy_sel--; apply_deploy(se); *menu_redraw = 1; }
-        }
-        if (moved) state->cursor_active = 1;
+        if (!state->help_open) *menu_redraw = 2;
         return moved ? 2 : 0;
     }
 
@@ -267,6 +257,28 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
             fb_move(state->browse, scroll);
             if (state->browse->cursor != before)
                 *menu_redraw = browse_band_set(state) ? 1 : 2;
+        }
+        return moved ? 2 : 0;
+    }
+
+    if (state->version_mode || state->snap_mode) {
+        if (state->ver_fading) return moved ? 2 : 0;
+        if (clicked) {
+            if (rect_contains(&state->alternate_hit[ALT_CLOSE], x, y)) {
+                close_alternate(state);
+                *menu_redraw = 2;
+            } else if (rect_contains(&state->alternate_hit[ALT_PREVIOUS], x, y)) {
+                move_alternate(state, -1);
+                *menu_redraw = 2;
+            } else if (rect_contains(&state->alternate_hit[ALT_NEXT], x, y)) {
+                move_alternate(state, 1);
+                *menu_redraw = 2;
+            } else if (rect_contains(&state->alternate_hit[ALT_BOOT], x, y)) {
+                if (boot_alternate(state)) return 1;
+            }
+        } else if (scroll) {
+            move_alternate(state, scroll);
+            *menu_redraw = 2;
         }
         return moved ? 2 : 0;
     }
