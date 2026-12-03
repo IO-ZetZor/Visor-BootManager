@@ -295,7 +295,7 @@ quiet=0
 #center_info=0
 
 # Maximum entries per page. Narrow displays may fit fewer. When more exist,
-# chevrons indicate additional pages. Default 3.
+# click the chevrons or use the arrow keys to move between pages. Default 3.
 #entries_per_page=3
 
 # Corner radius (in pixels) of the selection highlight / frost box. 0 = built-in

@@ -6,6 +6,17 @@ static UINTN menu_page_size(gui_state_t *state) {
     return clamp_uintn(state->per_page ? state->per_page : 3, 1, fit);
 }
 
+void change_menu_page(gui_state_t *state, int step) {
+    UINTN per_page = menu_page_size(state);
+    UINTN first = state->selected / per_page * per_page;
+    if (step < 0 && first >= per_page)
+        state->selected = first - per_page;
+    else if (step > 0 && first + per_page < state->entry_count)
+        state->selected = first + per_page;
+    state->focus = FOCUS_ENTRIES;
+    state->timeout_active = 0;
+}
+
 static UINTN menu_max_icon(gui_state_t *state) {
     UINTN size = menu_icon_size(state, NULL, default_icon_size(state));
     for (boot_entry_t *e = state->entries; e; e = e->next) {
@@ -287,6 +298,7 @@ static void draw_chevrons(gui_state_t *state, UINTN page, UINTN per_page,
     const INTN x[] = { left > 0 ? left : 0, right };
     for (UINTN i = 0; i < 2; i++) {
         if (!shown[i]) continue;
+        if (!state->page_anim) state->page_hit[i] = (gui_rect_t){ x[i], y, width, width };
         UINTN tw = text_width_px((CHAR16 *)labels[i], px);
         draw_text_px_a(state, (CHAR16 *)labels[i], x[i] + ((INTN)width - (INTN)tw) / 2,
                        y + ((INTN)width - (INTN)px) / 2, state->name_color, px, master);
@@ -530,6 +542,7 @@ static void draw_selection(gui_state_t *state, const INTN *pose, INTN ul_th, INT
 void gui_draw_menu(gui_state_t *state, int partial) {
 
     layout_power(state);
+    state->page_hit[0] = state->page_hit[1] = (gui_rect_t){0};
 
     UINTN px = state->screen_width * state->screen_height;
     int building = (!state->scene_cache) || (!state->scene_valid);
@@ -688,8 +701,15 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         state->hp_removal = 0;
     }
 
+    /* Draw the settled page through the normal renderer on the last frame,
+       so entries and arrows get hit rectangles from that same frame. */
+    if (state->page_anim && ++state->page_frame >= N) {
+        state->page_anim = state->anim_active = state->anim_cross = 0;
+        for (int k = 0; k < 9; k++)
+            state->anim_cur[k] = state->anim_from[k] = state->anim_to[k] = tgt[k];
+    }
     if (state->page_anim) {
-        state->page_frame++;
+        state->hit_n = 0;
         INTN fin = ease_alpha(state->page_frame, N); if (fin > 255) fin = 255;
         INTN fout = 255 - fin;
 
@@ -712,15 +732,6 @@ void gui_draw_menu(gui_state_t *state, int partial) {
             draw_center_info(state, entry_at(state, state->selected),
                              ci_top, name_px, 255);
 
-        if (state->page_frame >= N) {
-            state->page_anim = 0;
-            for (int k = 0; k < 9; k++)
-                state->anim_cur[k] = state->anim_from[k] = state->anim_to[k] = tgt[k];
-            state->anim_active = 0;
-            state->anim_cross = 0;
-            state->prev_page = page;
-            state->prev_selected = state->selected;
-        }
         state->prev_focus = state->focus;
         return;
     }
@@ -832,7 +843,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
 
         if (state->hit_n < 32) {
             int h = state->hit_n++;
-            state->hit_x[h] = (INTN)x;
+            state->hit_x[h] = (INTN)x + dx;
             state->hit_y[h] = (INTN)iy;
             state->hit_w[h] = (INTN)slot_w;
             state->hit_h[h] = (INTN)((name_y + name_px > iy) ? (name_y + name_px - iy) : ei);

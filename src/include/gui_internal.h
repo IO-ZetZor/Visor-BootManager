@@ -262,6 +262,7 @@ static inline UINTN menu_icon_size(gui_state_t *state, boot_entry_t *e,
     return v;
 }
 UINTN visible_row_width(gui_state_t *state);
+void change_menu_page(gui_state_t *state, int step);
 void gui_entries_added(gui_state_t *state, boot_entry_t *head,
                               UINTN count, UINTN first);
 void gui_entries_removed(gui_state_t *state, boot_entry_t *head,
@@ -320,6 +321,9 @@ void gpt_warn_run(gui_state_t *state);
 
 static inline int point_in(INTN px, INTN py, INTN x, INTN y, INTN w, INTN h) {
     return px >= x && px < x + w && py >= y && py < y + h;
+}
+static inline int rect_contains(const gui_rect_t *r, INTN x, INTN y) {
+    return point_in(x, y, r->x, r->y, r->w, r->h);
 }
 int poll_pointer(gui_state_t *state, int *menu_redraw);
 #define CAP_TOAST_FADE_MS  500

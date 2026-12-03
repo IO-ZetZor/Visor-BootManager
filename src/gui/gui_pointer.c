@@ -266,6 +266,16 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
         return moved ? 2 : 0;
     }
 
+    if (state->page_anim) return moved ? 2 : 0;
+    if (clicked) {
+        for (UINTN i = 0; i < 2; i++) {
+            if (!rect_contains(&state->page_hit[i], x, y)) continue;
+            change_menu_page(state, i ? 1 : -1);
+            *menu_redraw = 2;
+            return 2;
+        }
+    }
+
     if (scroll > 0 && state->selected + 1 < state->entry_count) {
         state->selected++; state->focus = FOCUS_ENTRIES; *menu_redraw = 1;
     } else if (scroll < 0 && state->selected > 0) {

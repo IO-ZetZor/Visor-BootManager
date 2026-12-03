@@ -194,8 +194,14 @@ boot_entry_t* gui_run(gui_state_t *state) {
             int pr = poll_pointer(state, &menu_rd);
             if (pr || menu_rd) state->ss_last_input_ms = efi_get_tick();
             if (help_was_open != state->help_open) need_redraw = full_redraw = 1;
-            else if (pr == 1) state->running = 0;
-            else if (menu_rd) need_redraw = 1;
+            if (pr == 1) {
+                state->running = 0;
+                break;
+            }
+            if (menu_rd) {
+                need_redraw = 1;
+                if (menu_rd == 2) full_redraw = 1;
+            }
             else if (pr == 2 && state->cursor_active && !need_redraw)
                 cursor_move(state);
         }
