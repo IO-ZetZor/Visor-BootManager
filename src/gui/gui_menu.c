@@ -497,7 +497,6 @@ static void update_menu_bands(gui_state_t *state, menu_band_t bands[7], int n,
     for (int i = 0; i < state->selection_band_n; i++)
         bands[n++] = (menu_band_t){ state->selection_y0[i], state->selection_y1[i] };
 
-    if (state->browse) return;
     for (int i = 1; i < n; i++) {
         menu_band_t band = bands[i];
         int j = i;
@@ -570,10 +569,18 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         for (int b = 0; b < state->band_n; b++)
             scene_restore_band(state, state->band_y[b], state->band_h[b]);
 
-        if (state->clock_drawn)
+        if (state->clock_drawn && !browse_active(state))
             scene_restore_band(state, state->clock_y, state->clock_h);
     } else {
         CopyMem(state->backbuffer, state->scene_cache, px * sizeof(UINT32));
+    }
+
+    if (browse_active(state)) {
+        state->page_anim = state->hp_anim = state->anim_active = 0;
+        state->clock_drawn = state->clock_dirty = 0;
+        state->hit_n = 0;
+        draw_browse_panel(state, partial);
+        return;
     }
 
     if (draw_clock(state)) {
@@ -636,7 +643,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
                    ? state->screen_height - ci_margin - ci_block_h : name_y;
     INTN  ci_band_lo = (INTN)ci_top - pad - 2;
     INTN  ci_band_hi = (INTN)(ci_top + ci_block_h) + pad + 2;
-    int ci_active = !state->browse && (state->center_info || ci_version || ci_snap);
+    int ci_active = state->center_info || ci_version || ci_snap;
 
     INTN sel_top  = (INTN)icon_cy - (INTN)sel_ei / 2;
     INTN ecard_top = sel_top - pad;
@@ -728,7 +735,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
 
         draw_chevrons(state, page, per_page, start_x, total_w, isp, max_ei, icon_cy, fin);
 
-        if (!state->browse && state->center_info && state->entry_count > 0)
+        if (state->center_info && state->entry_count > 0)
             draw_center_info(state, entry_at(state, state->selected),
                              ci_top, name_px, 255);
 
@@ -916,16 +923,13 @@ void gui_draw_menu(gui_state_t *state, int partial) {
         }
     }
 
-    if (state->browse)
-        draw_browse_panel(state, name_px);
-
     state->prev_focus = state->focus;
     state->prev_page = page;
     state->prev_selected = state->selected;
 
     if (partial) return;
 
-    if (state->entry_count && state->timeout_active && state->timeout > 0 && !state->browse) {
+    if (state->entry_count && state->timeout_active && state->timeout > 0) {
         UINT64 elapsed = efi_get_tick() - state->timeout_start;
         INTN remaining = state->timeout - (INTN)(elapsed / 1000);
         if (remaining > 0) {

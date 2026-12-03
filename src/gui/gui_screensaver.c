@@ -19,7 +19,7 @@ int ss_tick(gui_state_t *state) {
         return 0;
     }
 
-    if (state->editing || state->browse) {
+    if (state->editing || browse_active(state)) {
         state->ss_last_input_ms = efi_get_tick();
         return 0;
     }

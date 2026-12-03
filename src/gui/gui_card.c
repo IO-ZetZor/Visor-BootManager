@@ -162,3 +162,20 @@ void card_hints(gui_state_t *state, card_t *c,
 }
 
 INTN card_hints_h(card_t *c) { return (INTN)c->small_px + 9 + 13; }
+
+void panel_buttons(gui_state_t *state, gui_rect_t *buttons,
+                   const CHAR16 *const *labels, UINTN count,
+                   INTN x, INTN y, INTN w, INTN h, UINTN px, int paint) {
+    INTN stride = w / (INTN)count;
+    for (UINTN i = 0; i < count; i++) {
+        gui_rect_t r = { x + (INTN)i * stride + 3, y, stride - 6, h };
+        buttons[i] = (labels[i] && r.w > 8) ? r : (gui_rect_t){0};
+        if (!paint || !buttons[i].w) continue;
+        fill_round_rect(state, r.x, r.y, r.w, r.h, 5, state->underline_color, 56);
+        UINTN available = (UINTN)r.w - 8;
+        CHAR16 *label = (CHAR16 *)labels[i];
+        UINTN label_w = text_fit_width_px(label, px, available, NULL);
+        draw_text_fit_px_a(state, label, r.x + (r.w - (INTN)label_w) / 2,
+                           r.y + (r.h - (INTN)px) / 2, COLOR_WHITE, px, 255, available);
+    }
+}

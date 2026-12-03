@@ -361,6 +361,7 @@ typedef struct gui_state {
     int     override_initrd_set;
 
     fb_t   *browse;
+    const CHAR16 *browse_status;
 
     int   (*hotplug_poll)(void *ctx, boot_entry_t **head, UINTN *count,
                           UINTN *first_new);

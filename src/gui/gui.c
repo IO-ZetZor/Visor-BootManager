@@ -284,6 +284,7 @@ EFI_STATUS gui_init(gui_state_t *state) {
     state->background_path = NULL;
     state->bg_anim = NULL;
     state->browse = NULL;
+    state->browse_status = NULL;
 
     state->version_mode = 0;
     state->ver_fading = 0;

@@ -258,11 +258,16 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
         return moved ? 2 : 0;
     }
 
-    if (state->browse) {
-        if (scroll > 0) fb_move(state->browse, 1);
-        else if (scroll < 0) fb_move(state->browse, -1);
-        if (scroll && browse_band_set(state)) *menu_redraw = 1;
-        if (moved) state->cursor_active = 1;
+    if (browse_active(state)) {
+        if (clicked) {
+            if (browser_click(state, x, y)) return 1;
+            *menu_redraw = !browse_active(state) || !browse_band_set(state) ? 2 : 1;
+        } else if (scroll && state->browse) {
+            UINTN before = state->browse->cursor;
+            fb_move(state->browse, scroll);
+            if (state->browse->cursor != before)
+                *menu_redraw = browse_band_set(state) ? 1 : 2;
+        }
         return moved ? 2 : 0;
     }
 

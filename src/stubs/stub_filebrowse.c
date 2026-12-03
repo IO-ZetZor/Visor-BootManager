@@ -9,8 +9,8 @@ int browse_band_set(gui_state_t *state) {
     return 0;
 }
 
-UINTN browse_rows(gui_state_t *state, UINTN name_px) {
-    (void)state; (void)name_px;
+UINTN browse_rows(gui_state_t *state) {
+    (void)state;
     return 0;
 }
 
@@ -19,8 +19,18 @@ int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
     return 0;
 }
 
-void draw_browse_panel(gui_state_t *state, UINTN name_px) {
-    (void)state; (void)name_px;
+void draw_browse_panel(gui_state_t *state, int partial) {
+    (void)state; (void)partial;
+}
+
+void open_browser(gui_state_t *state) { (void)state; }
+void close_browser(gui_state_t *state) { (void)state; }
+void browser_up(gui_state_t *state) { (void)state; }
+void browser_next_volume(gui_state_t *state) { (void)state; }
+int browser_activate(gui_state_t *state) { (void)state; return 0; }
+int browser_click(gui_state_t *state, INTN x, INTN y) {
+    (void)state; (void)x; (void)y;
+    return 0;
 }
 
 int fb_boot_apply(fb_t *s, struct gui_state *gui) {
