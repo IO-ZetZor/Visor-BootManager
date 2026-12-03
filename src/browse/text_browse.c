@@ -30,22 +30,24 @@ void list_dir(UINTN *row, UINTN rows, UINTN cols, CHAR16 *path) {
 
 static void browse_clamp_scroll(fb_t *s, UINTN win) {
     if (s->cursor < s->scroll) s->scroll = s->cursor;
-    if (win > 0 && s->cursor >= s->scroll + win)
+    if (s->cursor - s->scroll >= win)
         s->scroll = s->cursor - win + 1;
+    UINTN max_scroll = s->entry_count > win ? s->entry_count - win : 0;
+    if (s->scroll > max_scroll) s->scroll = max_scroll;
 }
 
 int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
     fb_t s;
-    if (!fb_init(&s)) {
-        out_line(NULL, rows, cols, VT_DIM, L"no readable EFI filesystems");
-        return -1;
-    }
-    if (initial && initial[0]) fb_set_path(&s, initial);
+    if (!fb_init(&s)) return TEXT_BROWSE_UNAVAILABLE;
+
+    CHAR16 *status = NULL;
+    if (initial && initial[0] && !fb_set_path(&s, initial))
+        status = L"Directory path is too long";
     fb_list(&s);
 
-    CHAR16 status[96];
-    status[0] = 0;
     int dirty = 1;
+    int result = -1;
+    UINTN win = 1;
     EFI_INPUT_KEY key;
     ST->ConOut->EnableCursor(ST->ConOut, FALSE);
 
@@ -54,16 +56,21 @@ int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
             ST->ConOut->ClearScreen(ST->ConOut);
             UINTN r = 0;
             CHAR16 head[FB_PATH_MAX + 32];
-            SPrint(head, sizeof(head), L"browse   [%s]   %s",
-                   s.vol_count > 0 ? s.vols[s.vol_cur].label : L"?", s.path);
+            CHAR16 *label = s.vols[s.vol_cur].label;
+            SPrint(head, sizeof(head), L"browse   [%s]   %s", label ? label : L"?", s.path);
             out_line(&r, rows, cols, VT_TITLE, head);
             out_line(&r, rows, cols, VT_DIM,
                      L"Enter open/boot   Backspace/Left up   Tab/Right volume   Esc quit");
-            if (status[0]) out_line(&r, rows, cols, VT_NORMAL, status);
+            if (s.read_error)
+                out_line(&r, rows, cols, VT_NORMAL, s.entry_count
+                         ? L"Directory read stopped on an error"
+                         : L"Could not read directory");
+            if (s.truncated)
+                out_line(&r, rows, cols, VT_NORMAL, L"Directory listing incomplete");
+            if (status) out_line(&r, rows, cols, VT_NORMAL, status);
 
-            UINTN win = (r + 1 < rows) ? rows - r - 1 : 1;
+            win = (r + 1 < rows) ? rows - r - 1 : 1;
             browse_clamp_scroll(&s, win);
-            UINTN shown = 0;
             for (UINTN i = 0; i < win && s.scroll + i < s.entry_count; i++) {
                 fb_entry_t *e = &s.entries[s.scroll + i];
                 int sel = (s.scroll + i == s.cursor);
@@ -77,10 +84,12 @@ int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
                 }
                 out_line(&r, rows, cols,
                          sel ? VT_SEL : (e->is_dir ? VT_PATH : VT_NORMAL), buf);
-                shown++;
             }
-            if (shown == 0)
+            if (!s.entry_count && !s.read_error && !s.truncated)
                 out_line(&r, rows, cols, VT_DIM, L"(empty)");
+            if (rows > 1)
+                left_line(rows - 1, cols, VT_DIM,
+                          L"Up/Down move   PgUp/PgDn page   Home/End jump");
             dirty = 0;
         }
 
@@ -90,49 +99,48 @@ int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
         if (key.UnicodeChar == 0x0D) {
             fb_entry_t *e = fb_cursor(&s);
             if (e && e->is_dir) {
-                fb_enter(&s);
-                status[0] = 0;
+                status = fb_enter(&s) ? NULL : L"Cannot enter directory";
                 dirty = 1;
             } else if (e) {
                 int r = fb_boot_apply(&s, state);
-                if (r == 1) { fb_free(&s); return VISOR_ACTION_RETRY; }
-                if (r == 2) {
-                    SPrint(status, sizeof(status),
-                           L"initrd override set - exit and type 'boot' to use it");
-                } else {
-                    SPrint(status, sizeof(status), L"cannot boot this file");
+                if (r == 1) {
+                    result = VISOR_ACTION_RETRY;
+                    break;
                 }
+                status = r == 2 ? L"Initrd override set. Exit and type 'boot' to use it"
+                                : L"Cannot boot this file";
                 dirty = 1;
             }
-        } else if (key.UnicodeChar == 0x1B ||
-                   (key.UnicodeChar == 0 && key.ScanCode == 0x17)) {
+        } else if (key.UnicodeChar == 0x1B || key.UnicodeChar == 'q' ||
+                   key.UnicodeChar == 'Q' ||
+                   (key.UnicodeChar == 0 && key.ScanCode == SCAN_ESC)) {
             break;
         } else if (key.UnicodeChar == 0x08 ||
-                   (key.UnicodeChar == 0 && key.ScanCode == 0x04)) {
-            if (fb_up(&s)) { status[0] = 0; dirty = 1; }
+                   (key.UnicodeChar == 0 && key.ScanCode == SCAN_LEFT)) {
+            if (fb_up(&s)) { status = NULL; dirty = 1; }
         } else if (key.UnicodeChar == 0x09 ||
-                   (key.UnicodeChar == 0 && key.ScanCode == 0x03)) {
-            fb_switch_volume(&s, 1);
-            status[0] = 0;
-            dirty = 1;
-        } else if (key.UnicodeChar == 0 && key.ScanCode == 0x01) {
-            fb_move(&s, -1); dirty = 1;
-        } else if (key.UnicodeChar == 0 && key.ScanCode == 0x02) {
-            fb_move(&s, 1); dirty = 1;
-        } else if (key.UnicodeChar == 0 && key.ScanCode == 0x0B) {
-            fb_move(&s, -6); dirty = 1;
-        } else if (key.UnicodeChar == 0 && key.ScanCode == 0x0C) {
-            fb_move(&s, 6); dirty = 1;
-        } else if (key.UnicodeChar == 0x08) {
-            if (fb_up(&s)) { status[0] = 0; dirty = 1; }
-        } else {
-            CHAR16 u = key.UnicodeChar;
-            if (u >= 'a' && u <= 'z') u -= 32;
-            if (u == 'Q') break;
+                   (key.UnicodeChar == 0 && key.ScanCode == SCAN_RIGHT)) {
+            if (s.vol_count > 1) {
+                fb_switch_volume(&s, 1);
+                status = NULL;
+                dirty = 1;
+            }
+        } else if (key.UnicodeChar == 0) {
+            UINTN before = s.cursor;
+            int page = (int)(win < s.entry_count ? win : s.entry_count);
+            switch (key.ScanCode) {
+            case SCAN_UP:        fb_move(&s, -1); break;
+            case SCAN_DOWN:      fb_move(&s, 1); break;
+            case SCAN_PAGE_UP:   fb_move(&s, -page); break;
+            case SCAN_PAGE_DOWN: fb_move(&s, page); break;
+            case SCAN_HOME:      s.cursor = 0; break;
+            case SCAN_END:       s.cursor = s.entry_count ? s.entry_count - 1 : 0; break;
+            }
+            if (s.cursor != before) dirty = 1;
         }
     }
 
     fb_free(&s);
     ST->ConOut->EnableCursor(ST->ConOut, TRUE);
-    return -1;
+    return result;
 }

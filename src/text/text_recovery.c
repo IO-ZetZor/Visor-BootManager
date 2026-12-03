@@ -631,6 +631,8 @@ static int execute_recovery_command(gui_state_t *state, boot_entry_t **selected_
         shell_clear(rows, cols, selected, failed, status, quiet_boot);
         *row = quiet_boot ? 4 : 3;
         if (br >= 0) { state->action = br; return 1; }
+        if (br == TEXT_BROWSE_UNAVAILABLE)
+            out_line(row, rows, cols, VT_DIM, L"No readable EFI filesystems");
     } else if (text_eq_ci(cmd, L"boot") || text_eq_ci(cmd, L"retry")) {
         state->action = VISOR_ACTION_RETRY;
         return 1;

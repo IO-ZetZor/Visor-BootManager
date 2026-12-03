@@ -20,6 +20,7 @@ extern EFI_BOOT_SERVICES *BS;
 #define VT_DIM     VT_ATTR(0x08, 0x00)
 #define VT_PATH    VT_ATTR(0x07, 0x00)
 #define TEXT_LINE_MAX 512
+#define TEXT_BROWSE_UNAVAILABLE (-2)
 
 static inline UINTN text_row_width(UINTN cols) {
     UINTN w = (cols > 0) ? cols - 1 : 0;
