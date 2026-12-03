@@ -27,7 +27,7 @@ static inline UINTN isqrt_(UINTN n) {
 }
 
 static inline UINT32 color_to_u32(color_t c) {
-    return (0xFF << 24) | (c.r << 16) | (c.g << 8) | c.b;
+    return 0xFF000000u | ((UINT32)c.r << 16) | ((UINT32)c.g << 8) | c.b;
 }
 
 static inline UINTN clamp_uintn(UINTN v, UINTN lo, UINTN hi) {
