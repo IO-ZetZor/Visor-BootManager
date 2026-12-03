@@ -309,6 +309,7 @@ EFI_STATUS gui_init(gui_state_t *state) {
     state->spp = NULL;
     state->app = NULL;
     state->has_pointer = 0;
+    state->absolute_down = state->relative_down = 0;
     state->cursor_active = 0;
     state->cursor_x = (INTN)state->screen_width / 2;
     state->cursor_y = (INTN)state->screen_height / 2;

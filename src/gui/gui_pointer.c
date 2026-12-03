@@ -172,8 +172,8 @@ void gui_set_cursor(gui_state_t *state, CHAR16 *path, UINTN size,
 
 int poll_pointer(gui_state_t *state, int *menu_redraw) {
     if (!state->mouse_enabled || !state->has_pointer) return 0;
-    static int prev_btn = 0;
-    int moved = 0, btn = 0, scroll = 0;
+    int moved = 0, clicked = 0, scroll = 0;
+    INTN x = state->cursor_x, y = state->cursor_y;
 
     if (state->app) {
         EFI_ABSOLUTE_POINTER_PROTOCOL *ap = state->app;
@@ -186,12 +186,19 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
             if (maxy > miny)
                 state->cursor_y = (INTN)((st.CurrentY - miny) * (state->screen_height - 1) / (maxy - miny));
             moved = 1;
-            if (st.ActiveButtons & EFI_ABSP_TouchActive) btn = 1;
+            int down = (st.ActiveButtons & EFI_ABSP_TouchActive) != 0;
+            if (!clicked && down && !state->absolute_down && !state->relative_down) {
+                x = state->cursor_x;
+                y = state->cursor_y;
+                clicked = 1;
+            }
+            state->absolute_down = down;
         }
     }
     if (state->spp) {
         EFI_SIMPLE_POINTER_PROTOCOL *sp = state->spp;
         EFI_SIMPLE_POINTER_STATE st;
+        INTN speed = (INTN)clamp_uintn(state->pointer_speed, 1, 20);
         INTN dx = 0, dy = 0;
         while (!EFI_ERROR(sp->GetState(sp, &st))) {
             UINT64 rx = sp->Mode ? sp->Mode->ResolutionX : 0;
@@ -202,14 +209,16 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
             dx += mx; dy += my;
             if (st.RelativeMovementZ > 0) scroll = 1;
             else if (st.RelativeMovementZ < 0) scroll = -1;
-            if (st.LeftButton) btn = 1;
+            if (!clicked && st.LeftButton && !state->relative_down && !state->absolute_down) {
+                x = state->cursor_x + dx * speed;
+                y = state->cursor_y + dy * speed;
+                clicked = 1;
+            }
+            state->relative_down = st.LeftButton;
         }
         if (dx || dy) {
-            UINTN speed = state->pointer_speed;
-            if (speed < 1) speed = 1;
-            if (speed > 20) speed = 20;
-            state->cursor_x += dx * (INTN)speed;
-            state->cursor_y += dy * (INTN)speed;
+            state->cursor_x += dx * speed;
+            state->cursor_y += dy * speed;
             moved = 1;
         }
     }
@@ -219,14 +228,17 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
     if (state->cursor_x >= (INTN)state->screen_width)  state->cursor_x = (INTN)state->screen_width - 1;
     if (state->cursor_y >= (INTN)state->screen_height) state->cursor_y = (INTN)state->screen_height - 1;
 
+    x = x < 0 ? 0 : x >= (INTN)state->screen_width ? (INTN)state->screen_width - 1 : x;
+    y = y < 0 ? 0 : y >= (INTN)state->screen_height ? (INTN)state->screen_height - 1 : y;
+    if (moved) state->cursor_active = 1;
+
     if (state->help_open) {
-        if (btn && !prev_btn &&
+        if (clicked &&
             point_in(state->cursor_x, state->cursor_y, state->pwr_x[POWER_HELP],
                      state->pwr_y[POWER_HELP], state->pwr_w[POWER_HELP], state->pwr_h[POWER_HELP])) {
             state->help_open = 0;
             *menu_redraw = 1;
         }
-        prev_btn = btn;
         if (moved) state->cursor_active = 1;
         return moved ? 2 : 0;
     }
@@ -243,7 +255,6 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
             else if (scroll < 0 && se->deploy_sel > 0) { se->deploy_sel--; apply_deploy(se); *menu_redraw = 1; }
         }
         if (moved) state->cursor_active = 1;
-        prev_btn = btn;
         return moved ? 2 : 0;
     }
 
@@ -252,7 +263,6 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
         else if (scroll < 0) fb_move(state->browse, -1);
         if (scroll && browse_band_set(state)) *menu_redraw = 1;
         if (moved) state->cursor_active = 1;
-        prev_btn = btn;
         return moved ? 2 : 0;
     }
 
@@ -292,11 +302,9 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
             }
     }
 
-    int clicked = (btn && !prev_btn);
-    prev_btn = btn;
     if (clicked) {
         for (int i = 0; i < state->hit_n; i++) {
-            if (point_in(state->cursor_x, state->cursor_y,
+            if (point_in(x, y,
                          state->hit_x[i], state->hit_y[i], state->hit_w[i], state->hit_h[i])) {
                 state->selected = state->hit_idx[i];
                 state->focus = FOCUS_ENTRIES;
@@ -306,7 +314,7 @@ int poll_pointer(gui_state_t *state, int *menu_redraw) {
         }
         for (UINTN i = 0; i < POWER_ACTION_COUNT; i++) {
             if (state->pwr_w[i] <= 0) continue;
-            if (point_in(state->cursor_x, state->cursor_y,
+            if (point_in(x, y,
                          state->pwr_x[i], state->pwr_y[i], state->pwr_w[i], state->pwr_h[i])) {
                 focus_power_action(state, i);
                 *menu_redraw = 1;

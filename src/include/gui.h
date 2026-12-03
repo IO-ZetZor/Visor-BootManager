@@ -377,6 +377,7 @@ typedef struct gui_state {
     void   *spp;
     void   *app;
     int     has_pointer;
+    int     absolute_down, relative_down;
     int     cursor_active;
     INTN    cursor_x, cursor_y;
     INTN    cur_prev_x, cur_prev_y;
