@@ -230,8 +230,12 @@ boot_entry_t* gui_run(gui_state_t *state) {
             }
 
             if (state->editing) {
-                editor_key(state, &key);
-                need_redraw = 1; full_redraw = 1;
+                if (editor_key(state, &key) == 1) {
+                    state->action = VISOR_ACTION_BOOT;
+                    state->running = 0;
+                    break;
+                }
+                need_redraw = full_redraw = 1;
                 continue;
             }
 

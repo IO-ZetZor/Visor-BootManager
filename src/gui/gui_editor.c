@@ -538,8 +538,13 @@ int editor_key(gui_state_t *state, EFI_INPUT_KEY *key) {
     if (key->UnicodeChar == 0x0D) {
         state->edit_buf[state->edit_len] = 0;
         if (!state->edit_secret) {
+            CHAR16 *cmdline = efi_strdup(state->edit_buf);
+            if (!cmdline) {
+                state->edit_hint = L"Could not save boot options. Try again or press Esc.";
+                return 0;
+            }
             if (state->override_cmdline) efi_free_pool(state->override_cmdline);
-            state->override_cmdline = efi_strdup(state->edit_buf);
+            state->override_cmdline = cmdline;
         }
         state->editing = 0;
         return 1;
