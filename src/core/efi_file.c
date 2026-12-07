@@ -1,93 +1,118 @@
 /* efi_file.c - file open/read/rename and whole-file loading */
 #include "efi_helpers_internal.h"
 
-static efi_file_t* efi_fopen_inner(CHAR16 *path, CHAR16 *uuid) {
-    efi_file_t *file = efi_allocate_pool(sizeof(efi_file_t));
-    if (!file) return NULL;
-    file->root = NULL;
-    file->handle = NULL;
-    file->volume = NULL;
+typedef struct {
+    EFI_HANDLE *volumes;
+    UINTN count;
+    int boot_missing;
+} file_misses_t;
 
-    EFI_HANDLE boot_handle = boot_device_handle();
-    if (efi_handle_matches_partition_uuid(boot_handle, uuid)) {
-        EFI_FILE_PROTOCOL *root = open_root_on_handle(boot_handle);
-        if (root) {
-            if (!EFI_ERROR(root->Open(root, &file->handle, path, EFI_FILE_MODE_READ, 0))) {
-                file->root = root;
-                file->volume = boot_handle;
-                return file;
-            }
-            root->Close(root);
-        }
+static EFI_STATUS open_on_volume(efi_file_t *file, EFI_HANDLE volume,
+                                 CHAR16 *path) {
+    UINT64 t_mount = arch_now_us();
+    EFI_FILE_PROTOCOL *root = open_root_on_handle(volume);
+    efi_log_slow(L"OpenVolume (mounting the volume)", t_mount);
+    if (!root) return EFI_DEVICE_ERROR;
+
+    EFI_FILE_PROTOCOL *handle = NULL;
+    UINT64 t_open = arch_now_us();
+    EFI_STATUS status = root->Open(root, &handle, path, EFI_FILE_MODE_READ, 0);
+    efi_log_slow(L"Open (resolving the path on the volume)", t_open);
+    if (EFI_ERROR(status) || !handle) {
+        root->Close(root);
+        return EFI_ERROR(status) ? status : EFI_DEVICE_ERROR;
     }
 
+    file->root = root;
+    file->handle = handle;
+    file->volume = volume;
+    return EFI_SUCCESS;
+}
+
+static int volume_missing(const file_misses_t *misses, EFI_HANDLE volume) {
+    for (UINTN i = 0; i < misses->count; i++)
+        if (misses->volumes[i] == volume) return 1;
+    return 0;
+}
+
+static int find_file(efi_file_t *file, CHAR16 *path, CHAR16 *uuid,
+                     file_misses_t *misses) {
+    EFI_HANDLE boot = boot_device_handle();
+    if (boot && !misses->boot_missing &&
+        efi_handle_matches_partition_uuid(boot, uuid)) {
+        EFI_STATUS status = open_on_volume(file, boot, path);
+        if (!EFI_ERROR(status)) return 1;
+        misses->boot_missing = (status == EFI_NOT_FOUND);
+    }
+
+    /* Drivers can publish Simple FS on a child handle. Repeat enumeration,
+     * but only reopen volumes that were not conclusively searched yet. */
     UINTN count = 0;
     EFI_HANDLE *handles = efi_locate_handle_buffer(
         &gEfiSimpleFileSystemProtocolGuid, &count);
-    if (handles) {
-        for (UINTN i = 0; i < count; i++) {
-            if (!efi_handle_matches_partition_uuid(handles[i], uuid))
-                continue;
-            EFI_FILE_IO_INTERFACE *io = NULL;
-            if (EFI_ERROR(BS->HandleProtocol(handles[i],
-                    &gEfiSimpleFileSystemProtocolGuid, (void**)&io)) || !io)
-                continue;
-            EFI_FILE_PROTOCOL *r = NULL;
-            g_volume_opens++;
-            UINT64 t_mount = arch_now_us();
-            EFI_STATUS ms = io->OpenVolume(io, &r);
-            efi_log_slow(L"OpenVolume (mounting the volume)", t_mount);
-            if (EFI_ERROR(ms) || !r)
-                continue;
-            UINT64 t_open = arch_now_us();
-            EFI_STATUS os = r->Open(r, &file->handle, path, EFI_FILE_MODE_READ, 0);
-            efi_log_slow(L"Open (resolving the path on the volume)", t_open);
-            if (!EFI_ERROR(os)) {
-                file->root = r;
-                file->volume = handles[i];
-                efi_free_pool(handles);
-                return file;
-            }
-            r->Close(r);
+    UINTN searched = 0;
+    for (UINTN i = 0; i < count; i++) {
+        EFI_HANDLE h = handles[i];
+        if (h == boot && misses->boot_missing) continue;
+        if (volume_missing(misses, h)) {
+            handles[searched++] = h;
+            continue;
         }
-        efi_free_pool(handles);
+        if (!efi_handle_matches_partition_uuid(h, uuid)) continue;
+        EFI_STATUS status = open_on_volume(file, h, path);
+        if (!EFI_ERROR(status)) {
+            efi_free_pool(handles);
+            return 1;
+        }
+        if (status == EFI_NOT_FOUND) {
+            if (h == boot) misses->boot_missing = 1;
+            else handles[searched++] = h;
+        }
     }
 
-    efi_free_pool(file);
-    return NULL;
+    efi_free_pool(misses->volumes);
+    misses->volumes = handles;
+    misses->count = searched;
+    return 0;
 }
 
 efi_file_t* efi_fopen_uuid(CHAR16 *path, CHAR16 *uuid) {
+    if (!path) return NULL;
     CHAR16 nbuf[NORM_PATH_MAX];
     path = collapse_backslashes(path, nbuf, NORM_PATH_MAX);
 
-    efi_file_t *file = efi_fopen_inner(path, uuid);
-    if (file) return file;
+    efi_file_t *file = efi_allocate_pool(sizeof(efi_file_t));
+    if (!file) return NULL;
+    file_misses_t misses = {0};
+    if (find_file(file, path, uuid, &misses)) goto found;
 
-    int start_pending = !g_deferred_started && g_deferred_count > 0;
+    int start_pending = efi_fs_drivers_deferred();
     if (g_deferred_lazy && (start_pending || fs_probe_in_progress())) {
         if (start_pending) {
             efi_start_deferred_images();
-            file = efi_fopen_inner(path, uuid);
-            if (file) return file;
+            if (find_file(file, path, uuid, &misses)) goto found;
         }
 
         UINTN probed = 0;
         while (efi_connect_next_block(uuid)) {
             probed++;
-            file = efi_fopen_inner(path, uuid);
-            if (!file) continue;
+            if (!find_file(file, path, uuid, &misses)) continue;
             CHAR16 m[96];
             SPrint(m, sizeof(m),
                    L"drivers: file found after probing %d block device(s)",
                    (int)probed);
             efi_log(m);
-            return file;
+            goto found;
         }
-        return NULL;
     }
 
+    efi_free_pool(misses.volumes);
+    efi_free_pool(file);
     return NULL;
+
+found:
+    efi_free_pool(misses.volumes);
+    return file;
 }
 
 efi_file_t* efi_fopen(CHAR16 *path) {
@@ -290,7 +315,7 @@ static efi_file_buffer_t* efi_read_open_file(efi_file_t *file) {
             SPrint(d, sizeof(d), L"read: chunk %d - %d MB in %d ms (%d MB/s)",
                    chunk, (int)(n / (1024 * 1024)), (int)cms,
                    (int)((n / 1024) * 1000 / cms / 1024));
-            efi_log(d);
+            efi_log_deferred(d);
             big_read_progress(total, size);
         }
         chunk++;

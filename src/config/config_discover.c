@@ -345,18 +345,29 @@ static int scope_part_guid(EFI_HANDLE h, UINT8 out[16]) {
     return 0;
 }
 
-int scope_wants_volume(int quick, EFI_HANDLE vol) {
-    if (!quick) return 1;
+/* Unknown partition types can be checked for boot directories once mounted. */
+static int scope_boot_partition(EFI_HANDLE vol) {
     if (vol == efi_boot_volume_handle()) return 1;
 
     scope_read_gpt();
 
     UINT8 g[16];
-    if (scope_part_n && scope_part_guid(vol, g)) {
-        for (UINTN i = 0; i < scope_part_n; i++)
-            if (CompareMem(scope_parts[i], g, 16) == 0) return 1;
-        return 0;
-    }
+    if (!scope_part_n || !scope_part_guid(vol, g)) return -1;
+    for (UINTN i = 0; i < scope_part_n; i++)
+        if (CompareMem(scope_parts[i], g, 16) == 0) return 1;
+    return 0;
+}
+
+static int scope_probe_block(EFI_HANDLE vol) {
+    /* Whole disks can expose partition handles, and MBR and unpartitioned
+     * media have no GPT partition GUID to check before connecting. */
+    return scope_boot_partition(vol) != 0;
+}
+
+int scope_wants_volume(int quick, EFI_HANDLE vol) {
+    if (!quick) return 1;
+    int scope = scope_boot_partition(vol);
+    if (scope >= 0) return scope;
 
     EFI_FILE_PROTOCOL *root = root_from_handle(vol);
     if (!root) return 0;
@@ -376,20 +387,18 @@ static void dc_mark_scanned(EFI_HANDLE vol) {
     if (dc_scanned_n < 64) dc_scanned_vols[dc_scanned_n++] = vol;
 }
 
-static int detect_scan_volumes(config_t *config, int bls, int quick) {
+static void detect_scan_volumes(config_t *config, int bls, int quick) {
     static CHAR16 *windows_paths[] = {
         L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
         L"\\EFI\\BOOT\\bootmgfw.efi",
         NULL
     };
 
-    UINTN start_count = config->entry_count;
-
     UINTN nvol = 0;
     EFI_HANDLE *vols = efi_locate_handle_buffer(&gEfiSimpleFileSystemProtocolGuid, &nvol);
     if (!vols || nvol == 0) {
         if (vols) efi_free_pool(vols);
-        return 0;
+        return;
     }
 
     int windows_found = 0;
@@ -459,7 +468,6 @@ static int detect_scan_volumes(config_t *config, int bls, int quick) {
     }
 
     efi_free_pool(vols);
-    return (int)(config->entry_count - start_count);
 }
 /**
   Compare two paths the way the FAT driver would: case-insensitively.
@@ -689,27 +697,30 @@ EFI_STATUS detect_entries(config_t *config) {
     if (!show_names_set)  config->show_names = 0;
     if (!center_info_set) config->center_info = 1;
 
+    int quick = (config->scan_mode == SCAN_MODE_QUICK);
+    if (quick) efi_log(L"config: quick scan - ESP and /boot partitions only");
+
     if (efi_fs_drivers_pending()) {
         efi_log(L"config: starting FS drivers before auto-detection");
-        efi_start_deferred_drivers();
+        if (quick)
+            efi_probe_scoped_blocks(scope_probe_block);
+        else
+            efi_start_deferred_drivers();
     }
 
     ensure_self_image();
 
-    int quick = (config->scan_mode == SCAN_MODE_QUICK);
-    if (quick) efi_log(L"config: quick scan - ESP and /boot partitions only");
-
     int bls = bls_detect(config, quick);
-    int found = detect_scan_volumes(config, bls, quick);
+    detect_scan_volumes(config, bls, quick);
+    config_exclude_self_entries(config);
 
-    if (quick && !found && !bls) {
+    if (quick && !config->entry_count) {
         efi_log(L"config: quick scan found nothing - widening to a deep scan");
+        efi_start_deferred_drivers();
         bls = bls_detect(config, 0);
-        found = detect_scan_volumes(config, bls, 0);
+        detect_scan_volumes(config, bls, 0);
+        config_exclude_self_entries(config);
     }
 
-    if (!found && !bls) return EFI_NOT_FOUND;
-
-    config_exclude_self_entries(config);
-    return EFI_SUCCESS;
+    return config->entry_count ? EFI_SUCCESS : EFI_NOT_FOUND;
 }

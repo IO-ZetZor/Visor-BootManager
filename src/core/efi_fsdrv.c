@@ -3,8 +3,8 @@
 
 #define MAX_DEFERRED_DRIVERS 8
 static EFI_HANDLE g_deferred_drivers[MAX_DEFERRED_DRIVERS];
-int g_deferred_count;
-int g_deferred_started;
+static int g_deferred_count;
+static int g_deferred_started;
 
 int efi_fs_drivers_deferred(void) {
     return g_deferred_count > 0 && !g_deferred_started;
@@ -98,17 +98,20 @@ static void probe_init(CHAR16 *prefer_uuid) {
     if (!g_probe_blk) { g_probe_n = 0; return; }
 
     UINTN out = 0;
-    for (int pass = 0; pass < 3; pass++) {
+    for (int pass = prefer_uuid && prefer_uuid[0] ? 0 : 1; pass < 2; pass++) {
         for (UINTN i = out; i < g_probe_n; i++) {
-            EFI_BLOCK_IO *bio = NULL;
-            BS->HandleProtocol(g_probe_blk[i], &gEfiBlockIoProtocolGuid, (void**)&bio);
-            int logical = bio && bio->Media && bio->Media->LogicalPartition;
-            int match = (pass == 0) && prefer_uuid && prefer_uuid[0] &&
-                        efi_handle_matches_partition_uuid(g_probe_blk[i], prefer_uuid);
-            int want = (pass == 0) ? match : (pass == 1 ? logical : 1);
-            if (!want) continue;
+            EFI_HANDLE h = g_probe_blk[i];
+            if (pass == 0) {
+                if (!efi_handle_matches_partition_uuid(h, prefer_uuid)) continue;
+            } else {
+                EFI_BLOCK_IO *bio = NULL;
+                if (EFI_ERROR(BS->HandleProtocol(h, &gEfiBlockIoProtocolGuid,
+                                                 (void **)&bio)) ||
+                    !bio || !bio->Media || !bio->Media->LogicalPartition)
+                    continue;
+            }
             EFI_HANDLE t = g_probe_blk[out];
-            g_probe_blk[out] = g_probe_blk[i];
+            g_probe_blk[out] = h;
             g_probe_blk[i] = t;
             out++;
         }
@@ -123,17 +126,37 @@ int fs_probe_in_progress(void) {
     return g_probe_ready && g_probe_i < g_probe_n;
 }
 
+static void probe_block(EFI_HANDLE h) {
+    UINT64 t0 = arch_now_us();
+    BS->ConnectController(h, NULL, NULL, FALSE);
+    efi_log_slow(L"ConnectController (driver binding to a block device)", t0);
+}
+
 int efi_connect_next_block(CHAR16 *prefer_uuid) {
     probe_init(prefer_uuid);
     while (g_probe_i < g_probe_n) {
         EFI_HANDLE h = g_probe_blk[g_probe_i++];
-        if (efi_handle_has_filesystem(h)) continue;
-        UINT64 t0 = arch_now_us();
-        BS->ConnectController(h, NULL, NULL, FALSE);
-        efi_log_slow(L"ConnectController (driver binding to a block device)", t0);
+        if (!h || efi_handle_has_filesystem(h)) continue;
+        probe_block(h);
         return 1;
     }
     return 0;
+}
+
+void efi_probe_scoped_blocks(int (*include)(EFI_HANDLE)) {
+    efi_start_deferred_images();
+    probe_init(NULL);
+
+    UINTN kept = g_probe_i;
+    for (UINTN i = kept; i < g_probe_n; i++) {
+        EFI_HANDLE h = g_probe_blk[i];
+        if (!h || efi_handle_has_filesystem(h)) continue;
+        if (include(h))
+            probe_block(h);
+        else
+            g_probe_blk[kept++] = h;
+    }
+    g_probe_n = kept;
 }
 
 void efi_start_deferred_drivers(void) {
@@ -165,7 +188,7 @@ void efi_load_fs_drivers(void) {
         CHAR16 path[256];
         SPrint(path, sizeof(path), L"\\EFI\\visor\\drivers\\%s", name);
 
-        efi_file_buffer_t *buf = efi_load_file(path);
+        efi_file_buffer_t *buf = efi_load_file_from_root(root, path, NULL);
         if (!buf) continue;
         if (buf->data && buf->size) {
             if (sb && efi_shim_verify(buf->data, buf->size) == 0) {

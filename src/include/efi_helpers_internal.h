@@ -37,8 +37,6 @@ static inline int dp_node_is_harddrive(EFI_DEVICE_PATH *n) {
     return DevicePathType(n) == MEDIA_DEVICE_PATH &&
            DevicePathSubType(n) == MEDIA_HARDDRIVE_DP;
 }
-extern int g_deferred_count;
-extern int g_deferred_started;
 extern int g_deferred_lazy;
 
 static inline int has_efi_suffix(CHAR16 *name) {
