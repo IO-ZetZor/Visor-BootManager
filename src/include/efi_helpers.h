@@ -82,6 +82,8 @@ int  efi_fs_drivers_pending(void);
 int  efi_fs_probe_exhausted(void);
 
 void efi_start_deferred_drivers(void);
+/* Bind eligible startup block handles, leaving the rest for a later sweep. */
+void efi_probe_scoped_blocks(int (*include)(EFI_HANDLE));
 
 void efi_start_deferred_images(void);
 
@@ -96,6 +98,8 @@ extern int visor_boot_services_active;
 void efi_print(CHAR16 *msg, ...);
 
 void efi_log(CHAR16 *msg);
+/* Batch progress messages. efi_log(), disabling logging and close drain them. */
+void efi_log_deferred(CHAR16 *msg);
 
 void efi_log_set_console(int enabled);
 

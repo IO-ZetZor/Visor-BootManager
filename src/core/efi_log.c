@@ -9,6 +9,7 @@ static int visor_log_to_file = 1;
  * the rest of the boot.  efi_log_set_file() would otherwise let the config
  * path re-enable it and hand every later line back to the driver that failed. */
 static int log_write_failed = 0;
+static void log_flush_pending(void);
 
 void efi_log_set_console(int enabled) {
     visor_log_to_console = enabled ? 1 : 0;
@@ -25,6 +26,7 @@ void efi_log_set_console(int enabled) {
  */
 void efi_log_set_file(int enabled) {
     if (enabled && log_write_failed) return;
+    if (!enabled) log_flush_pending();
     visor_log_to_file = enabled ? 1 : 0;
 }
 
@@ -65,6 +67,12 @@ void efi_log_slow(CHAR16 *what, UINT64 t0_us) {
 #define LOG_MARKER_A   "=================== visor boot ==================="
 #define LOG_KEEP      3
 #define LOG_MAX_BYTES (128 * 1024)
+#define LOG_LINE_BYTES 320
+#define LOG_BATCH_LINES 4
+
+static UINT8 log_pending[LOG_LINE_BYTES * LOG_BATCH_LINES];
+static UINTN log_pending_size, log_pending_lines, log_pending_cs;
+static int in_log;
 
 static UINTN log_elapsed_cs(void) {
     static UINT64 base_us = 0;
@@ -140,13 +148,28 @@ static EFI_FILE_PROTOCOL *log_file_open(void) {
  */
 static void log_latch_off(CHAR16 *why) {
     log_write_failed = 1;
-    efi_log_close();
     visor_log_to_file = 0;
+    efi_log_close();
     if (ST && ST->ConOut) {
         ST->ConOut->OutputString(ST->ConOut, L"Visor: boot.log ");
         ST->ConOut->OutputString(ST->ConOut, why);
         ST->ConOut->OutputString(ST->ConOut, L" failed - file logging disabled\r\n");
     }
+}
+
+static void log_flush_pending(void) {
+    if (!log_pending_size) return;
+    UINTN expected = log_pending_size;
+    log_pending_size = log_pending_lines = 0;
+    UINTN written = expected;
+    EFI_FILE_PROTOCOL *f = g_log_file;
+    int was_in_log = in_log;
+    in_log = 1;
+    if (EFI_ERROR(f->Write(f, &written, log_pending)) || written != expected)
+        log_latch_off(L"write");
+    else if (EFI_ERROR(f->Flush(f)))
+        log_latch_off(L"flush");
+    in_log = was_in_log;
 }
 
 /**
@@ -159,11 +182,10 @@ static void log_latch_off(CHAR16 *why) {
  *
  * @param msg NUL-terminated UTF-16 message
  */
-void efi_log(CHAR16 *msg) {
+static void log_line(CHAR16 *msg, int defer) {
     if (!msg) return;
     if (!visor_boot_services_active) return;
 
-    static int in_log = 0;
     if (in_log) return;
     in_log = 1;
 
@@ -180,40 +202,38 @@ void efi_log(CHAR16 *msg) {
 
     if (!visor_log_to_file) { in_log = 0; return; }
 
-    EFI_FILE_PROTOCOL *f = log_file_open();
-    if (!f) {
+    if (!log_file_open()) {
         /* Deliberately not latched: the header is written before
          * efi_load_fs_drivers() runs, so on some boards the boot volume is
          * not reachable yet and a later line can still open the file. */
         in_log = 0; return;
     }
 
-    UINT8 line[320];
+    UINT8 *line = log_pending + log_pending_size;
     UINTN n = 0;
-    for (UINTN i = 0; pfx[i] && n < sizeof(line) - 2; i++)
+    for (UINTN i = 0; pfx[i] && n < LOG_LINE_BYTES - 2; i++)
         line[n++] = (pfx[i] < 0x80) ? (UINT8)pfx[i] : '?';
-    for (UINTN i = 0; msg[i] && n < sizeof(line) - 2; i++) {
+    for (UINTN i = 0; msg[i] && n < LOG_LINE_BYTES - 2; i++) {
         CHAR16 c = msg[i];
         line[n++] = (c < 0x80) ? (UINT8)c : '?';
     }
     line[n++] = '\r';
     line[n++] = '\n';
 
-    UINTN wsize = n;
-    EFI_STATUS ws = f->Write(f, &wsize, line);
-    if (EFI_ERROR(ws) || wsize != n) {
-        /* A firmware FAT driver that refuses the write will refuse every
-         * later one too; stop retrying (each retry is a firmware call that
-         * can hang) and say so on the console instead.  The latch keeps
-         * later efi_log_set_file(1) calls from re-arming a wedged driver. */
-        log_latch_off(L"write");
-    } else if (EFI_ERROR(f->Flush(f))) {
-        log_latch_off(L"flush");
-    }
+    if (log_pending_lines == 0) log_pending_cs = cs;
+    log_pending_size += n;
+    log_pending_lines++;
+    if (!defer || log_pending_lines == LOG_BATCH_LINES ||
+        (cs >= log_pending_cs && cs - log_pending_cs >= 100))
+        log_flush_pending();
     in_log = 0;
 }
 
+void efi_log(CHAR16 *msg) { log_line(msg, 0); }
+void efi_log_deferred(CHAR16 *msg) { log_line(msg, 1); }
+
 void efi_log_close(void) {
+    log_flush_pending();
     if (g_log_file) { g_log_file->Close(g_log_file); g_log_file = NULL; }
     if (g_log_root) { g_log_root->Close(g_log_root); g_log_root = NULL; }
 }
@@ -232,6 +252,17 @@ void efi_log_begin(void) {
  */
 void efi_log_rotate(void) {
     if (!visor_log_to_file) return;
+
+    log_flush_pending();
+    if (!visor_log_to_file) return;
+    if (g_log_file && g_log_file->GetInfo) {
+        UINT8 storage[sizeof(EFI_FILE_INFO) + sizeof(LOG_PATH)] __attribute__((aligned(8)));
+        UINTN size = sizeof(storage);
+        if (!EFI_ERROR(g_log_file->GetInfo(g_log_file, &gEfiFileInfoGuid, &size, storage)) &&
+            size >= SIZE_OF_EFI_FILE_INFO &&
+            ((EFI_FILE_INFO *)storage)->FileSize <= LOG_MAX_BYTES)
+            return;
+    }
 
     efi_log_set_file(0);
     efi_file_buffer_t *buf = efi_load_file(LOG_PATH);
