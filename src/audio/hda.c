@@ -361,6 +361,7 @@ typedef struct {
     UINTN    gain_den;
 
     UINT64   cmd_timeout_us;
+    int      diagnostics;
 
     UINT64   start_us;
     UINT64   deadline_us;
@@ -1230,16 +1231,18 @@ static int stream_drain(hda_t *h, UINTN bytes) {
 
 
 static void hda_log_state(hda_t *h, const CHAR16 *when) {
-    if (!h->corb || !h->afg_nid) return;
+    if (!h->diagnostics || !h->corb || !h->afg_nid) return;
 
     CHAR16 msg[192];
     UINT32 count = codec_param(h, h->afg_nid, P_GPIO_COUNT);
     UINT32 mask = 0, dir = 0, data = 0, sticky = 0;
 
-    codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_MASK, 0),   &mask);
-    codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_DIR, 0),    &dir);
-    codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_DATA, 0),   &data);
-    codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_STICKY, 0), &sticky);
+    if (count & 0xFF) {
+        codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_MASK, 0),   &mask);
+        codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_DIR, 0),    &dir);
+        codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_DATA, 0),   &data);
+        codec_cmd(h, VERB12(h->afg_nid, V_GET_GPIO_STICKY, 0), &sticky);
+    }
 
     SPrint(msg, sizeof(msg),
            L"hda: %s - codec %04x afg 0x%02x, gpio n=%u mask=%02x dir=%02x "
@@ -1471,6 +1474,7 @@ void* hda_play_prepare(const INT16 *pcm, UINTN frames, UINTN active_frames,
     if (!pcm || !frames) { if (status) *status = rc; return NULL; }
 
     for (UINTN i = 0; i < sizeof(g_hda); i++) ((UINT8*)&g_hda)[i] = 0;
+    g_hda.diagnostics = visor_log_to_console;
     g_play_bytes = 0;
     g_active_bytes = 0;
     hda_tap_clear();
@@ -1569,7 +1573,7 @@ int hda_play_pcm(const INT16 *pcm, UINTN frames) {
 }
 
 int hda_probe(void) {
-    hda_t h = {0};
+    hda_t h = { .diagnostics = 1 };
     int rc = hda_open(&h, HDA_SETUP_BUDGET_MS);
     hda_cleanup(&h);
     return rc;
