@@ -367,7 +367,7 @@ typedef struct gui_state {
                           UINTN *first_new);
     void   *hotplug_ctx;
     UINT64  hp_last_ms;
-    int     hp_scanning;
+    UINTN   hp_row_width;
     int     hp_anim;
     int     hp_frame;
     UINTN   hp_first;

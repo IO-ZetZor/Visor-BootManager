@@ -127,7 +127,7 @@ static void calc_row_layout(gui_state_t *state, UINTN start, UINTN n,
     *total_w = x;
 }
 
-UINTN visible_row_width(gui_state_t *state) {
+static UINTN visible_row_width(gui_state_t *state) {
     UINTN per_page = menu_page_size(state);
     UINTN page_start = (state->selected / per_page) * per_page;
     UINTN n = state->entry_count > page_start ? state->entry_count - page_start : 0;
@@ -446,23 +446,6 @@ static void draw_header(gui_state_t *state) {
     }
 }
 
-static void draw_hp_scan_overlay(gui_state_t *state) {
-    UINTN W = state->screen_width, H = state->screen_height;
-    fill_rect_alpha(state, 0, 0, (INTN)W, (INTN)H, COLOR_BLACK, 150);
-
-    INTN bw = (INTN)(W * 7 / 10), bx = (INTN)((W - (UINTN)bw) / 2);
-    INTN bh = (INTN)(state->name_size ? state->name_size : 26) * 3 + 30;
-    INTN by = (INTN)((H - (UINTN)bh) / 2);
-    fill_round_rect(state, bx, by, bw, bh,
-                    state->box_radius ? (INTN)state->box_radius : 14,
-                    COLOR_BLACK, 215);
-
-    CHAR16 msg[] = L"Scanning USB drive...";
-    UINTN th = state->name_size ? state->name_size : 26;
-    if (th < 22) th = 22;
-    draw_text_centered_px(state, msg, bx, (UINTN)bw, by + 14, COLOR_WHITE, th);
-}
-
 typedef struct { INTN lo, hi; } menu_band_t;
 
 static void add_selection_band(gui_state_t *state, const INTN *pose, INTN ul_th) {
@@ -559,9 +542,6 @@ void gui_draw_menu(gui_state_t *state, int partial) {
 
         draw_power_actions(state, -1, 0);
 
-        if (state->hp_scanning)
-            draw_hp_scan_overlay(state);
-
         if (state->scene_cache) {
             CopyMem(state->scene_cache, state->backbuffer, px * sizeof(UINT32));
             state->scene_valid = 1;
@@ -615,6 +595,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
     INTN  sel_left = 0;
     calc_row_layout(state, page_start, page_n, sel_local, is, isp, name_px, name_cap,
                     &total_w, &sel_left, &sel_ei);
+    state->hp_row_width = total_w;
     UINTN start_x = (state->screen_width > total_w) ? (state->screen_width - total_w) / 2 : 0;
     sel_left += (INTN)start_x;
 

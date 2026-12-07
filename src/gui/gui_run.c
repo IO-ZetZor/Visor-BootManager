@@ -436,22 +436,16 @@ boot_entry_t* gui_run(gui_state_t *state) {
             if (now - state->hp_last_ms >= 1200) {
                 state->hp_last_ms = now;
 
-                UINTN pre_w = visible_row_width(state);
                 boot_entry_t *head = state->entries;
                 UINTN cnt = state->entry_count;
                 UINTN first = state->entry_count;
 
-                state->hp_scanning = 1;
-                gui_draw_menu(state, 0);
-                gui_present(state);
-
                 int mask = state->hotplug_poll(state->hotplug_ctx,
                                                &head, &cnt, &first);
-                state->hp_scanning = 0;
                 if (mask == 1 && cnt > state->entry_count) {
                     gui_entries_added(state, head, cnt, first);
                 } else if (mask == 2) {
-                    gui_entries_removed(state, head, cnt, first, pre_w);
+                    gui_entries_removed(state, head, cnt, first, state->hp_row_width);
                 } else if (mask) {
 
                     state->entries = head;
@@ -461,8 +455,7 @@ boot_entry_t* gui_run(gui_state_t *state) {
                     if (state->selected >= cnt && cnt)
                         state->selected = cnt - 1;
                 }
-                need_redraw = 1;
-                full_redraw = 1;
+                if (mask) need_redraw = full_redraw = 1;
             }
         }
 
@@ -492,7 +485,13 @@ boot_entry_t* gui_run(gui_state_t *state) {
             if (cap_tick(state) == 2) { need_redraw = 1; full_redraw = 1; }
         }
 
-        efi_sleep((state->anim_active || state->page_anim ||
+        if (state->browse && fb_poll(state->browse)) {
+            need_redraw = 1;
+            if (!browse_band_set(state)) full_redraw = 1;
+        }
+
+        efi_sleep(state->browse && state->browse->loading ? 1 :
+                  (state->anim_active || state->page_anim ||
                    state->ver_fading || state->hp_anim) ? 6
                   : (state->cap_mode == 2 || state->cap_mode == 3 ? 6
                   : (state->cap_status_ms > 0 &&

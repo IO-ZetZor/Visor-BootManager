@@ -271,7 +271,6 @@ static inline UINTN menu_icon_size(gui_state_t *state, boot_entry_t *e,
     if (v < 8) v = 8;
     return v;
 }
-UINTN visible_row_width(gui_state_t *state);
 void change_menu_page(gui_state_t *state, int step);
 void gui_entries_added(gui_state_t *state, boot_entry_t *head,
                               UINTN count, UINTN first);

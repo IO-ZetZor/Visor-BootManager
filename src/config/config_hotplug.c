@@ -55,10 +55,6 @@ static UINTN hp_probe_cursor;
 static int hp_probe_round;
 static EFI_HANDLE *hp_blk_known; static UINTN hp_blk_n;
 
-#define HP_TRIED_MAX 64
-static EFI_HANDLE hp_blk_tried[HP_TRIED_MAX];
-static UINTN      hp_blk_tried_n;
-
 static int hp_in_set(EFI_HANDLE *set, UINTN n, EFI_HANDLE h) {
     for (UINTN i = 0; i < n; i++)
         if (set[i] == h) return 1;
@@ -350,6 +346,42 @@ static int hp_vol_exists(EFI_HANDLE *fs, UINTN nf, EFI_HANDLE h) {
     return hp_in_set(fs, nf, h);
 }
 
+static void hp_bind_new_blocks(UINT64 t_poll) {
+    UINTN nb = 0;
+    EFI_HANDLE *blk = efi_locate_handle_buffer(&gEfiBlockIoProtocolGuid, &nb);
+    if (blk) {
+        UINTN known = 0;
+        UINTN attempted = 0;
+        for (UINTN i = 0; i < nb; i++) {
+            EFI_HANDLE handle = blk[i];
+            if (!hp_in_set(hp_blk_known, hp_blk_n, handle) &&
+                !efi_handle_has_filesystem(handle)) {
+                if (attempted >= HP_MAX_PROBES_PER_POLL ||
+                    arch_now_us() - t_poll >= HP_SLICE_BUDGET_US)
+                    continue;
+                attempted++;
+                UINT64 t0 = arch_now_us();
+                BS->ConnectController(handle, NULL, NULL, FALSE);
+                UINT64 dt = arch_now_us() - t0;
+                if (dt > 100000) {
+                    CHAR16 d[112];
+                    SPrint(d, sizeof(d),
+                           L"hotplug: connecting a new block device took %d ms",
+                           (int)(dt / 1000));
+                    efi_log(d);
+                }
+            }
+            /* Leave deferred handles out of the snapshot so they are
+             * eligible on the next poll. Drop handles removed since the
+             * previous enumeration. */
+            blk[known++] = handle;
+        }
+        if (hp_blk_known) efi_free_pool(hp_blk_known);
+        hp_blk_known = blk;
+        hp_blk_n = known;
+    }
+}
+
 int config_hotplug_poll(config_t *config, UINTN *first_new) {
     UINT64 t_poll = arch_now_us();
     UINT64 us_probe = 0, us_blk = 0, us_fsloc = 0;
@@ -390,38 +422,7 @@ int config_hotplug_poll(config_t *config, UINTN *first_new) {
     us_probe = arch_now_us() - t_phase;
 
     t_phase = arch_now_us();
-    if (!probed_now) {
-        UINTN nb = 0;
-        EFI_HANDLE *blk = efi_locate_handle_buffer(&gEfiBlockIoProtocolGuid, &nb);
-        if (blk) {
-            int fresh = 0;
-            for (UINTN i = 0; i < nb; i++)
-                if (!hp_in_set(hp_blk_known, hp_blk_n, blk[i])) {
-                    if (hp_in_set(hp_blk_tried, hp_blk_tried_n, blk[i])) continue;
-                    if (hp_blk_tried_n < HP_TRIED_MAX)
-                        hp_blk_tried[hp_blk_tried_n++] = blk[i];
-                    UINT64 t0 = arch_now_us();
-                    BS->ConnectController(blk[i], NULL, NULL, FALSE);
-                    UINT64 dt = arch_now_us() - t0;
-                    if (dt > 100000) {
-                        CHAR16 d[112];
-                        SPrint(d, sizeof(d),
-                               L"hotplug: connecting a new block device took %d ms",
-                               (int)(dt / 1000));
-                        efi_log(d);
-                    }
-                    fresh = 1;
-                }
-            if (fresh) {
-                if (hp_blk_known) efi_free_pool(hp_blk_known);
-                hp_blk_known = blk;
-                hp_blk_n = nb;
-                hp_probe_cursor = 0;
-            } else {
-                efi_free_pool(blk);
-            }
-        }
-    }
+    if (!probed_now) hp_bind_new_blocks(t_poll);
     us_blk = arch_now_us() - t_phase;
 
     t_phase = arch_now_us();
@@ -435,10 +436,16 @@ int config_hotplug_poll(config_t *config, UINTN *first_new) {
     t_phase = arch_now_us();
     UINTN removed_at = 0, idx = 0;
     int removed = 0;
+    EFI_HANDLE last_volume = NULL;
+    int last_present = 1;
     boot_entry_t **link = &config->entries;
     while (*link) {
         boot_entry_t *e = *link;
-        if (e->hp_volume && !hp_vol_present(fs, nf, e->hp_volume)) {
+        if (e->hp_volume && e->hp_volume != last_volume) {
+            last_volume = e->hp_volume;
+            last_present = hp_vol_present(fs, nf, last_volume);
+        }
+        if (e->hp_volume && !last_present) {
             if (!removed) removed_at = idx;
             *link = e->next;
             efi_log(L"hotplug: volume removed - dropping boot entry");
@@ -460,7 +467,8 @@ int config_hotplug_poll(config_t *config, UINTN *first_new) {
         mask |= 2;
     }
 
-    if (hp_cur_vol && !hp_vol_present(fs, nf, hp_cur_vol)) {
+    if (hp_cur_vol && !(hp_cur_vol == last_volume ? last_present :
+                        hp_vol_present(fs, nf, hp_cur_vol))) {
         efi_log(L"hotplug: volume vanished mid-scan - abandoning it");
         hp_scan_finish(config);
     }

@@ -215,6 +215,7 @@ EFI_STATUS gui_init(gui_state_t *state) {
     state->sound_start = NULL;
     state->sound_poll = NULL;
     state->hp_last_ms = 0;
+    state->hp_row_width = 0;
     state->hp_anim = 0;
     state->hp_frame = 0;
     state->hp_first = 0;
