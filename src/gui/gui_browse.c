@@ -197,7 +197,8 @@ void draw_browse_panel(gui_state_t *state, int partial) {
             fill_rect_alpha(state, x + (INTN)width + 4, b.list_y + offset, 3, thumb,
                             state->underline_color, 255);
         }
-        if (s->read_error)
+        if (s->loading) listing = L"Reading directory...";
+        else if (s->read_error)
             listing = s->entry_count ? L"Directory read failed. Showing partial results."
                                      : L"Could not read directory";
         else if (s->truncated) listing = L"Showing partial results. Directory limit reached.";
