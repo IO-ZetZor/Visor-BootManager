@@ -61,6 +61,8 @@ int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
             out_line(&r, rows, cols, VT_TITLE, head);
             out_line(&r, rows, cols, VT_DIM,
                      L"Enter open/boot   Backspace/Left up   Tab/Right volume   Esc quit");
+            if (s.loading)
+                out_line(&r, rows, cols, VT_NORMAL, L"Reading directory...");
             if (s.read_error)
                 out_line(&r, rows, cols, VT_NORMAL, s.entry_count
                          ? L"Directory read stopped on an error"
@@ -85,7 +87,7 @@ int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
                 out_line(&r, rows, cols,
                          sel ? VT_SEL : (e->is_dir ? VT_PATH : VT_NORMAL), buf);
             }
-            if (!s.entry_count && !s.read_error && !s.truncated)
+            if (!s.loading && !s.entry_count && !s.read_error && !s.truncated)
                 out_line(&r, rows, cols, VT_DIM, L"(empty)");
             if (rows > 1)
                 left_line(rows - 1, cols, VT_DIM,
@@ -94,7 +96,14 @@ int browse_run(gui_state_t *state, UINTN rows, UINTN cols, CHAR16 *initial) {
         }
 
         EFI_STATUS ks = ST->ConIn->ReadKeyStroke(ST->ConIn, &key);
-        if (EFI_ERROR(ks)) { efi_sleep(30); continue; }
+        if (EFI_ERROR(ks)) {
+            if (s.loading) {
+                if (fb_poll(&s)) dirty = 1;
+            } else {
+                efi_sleep(30);
+            }
+            continue;
+        }
 
         if (key.UnicodeChar == 0x0D) {
             fb_entry_t *e = fb_cursor(&s);

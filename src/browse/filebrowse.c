@@ -1,6 +1,39 @@
 #include "filebrowse.h"
 #include "gui.h"
 
+#define FB_READ_BATCH 32
+#define FB_READ_BUDGET_MS 4
+#define FB_MAX_READ_BUFFER 65536
+#define FB_CACHE_MAX_ENTRIES 1024
+
+typedef struct {
+    EFI_BLOCK_IO *io;
+    UINT32 id;
+    UINT32 block_size;
+    EFI_LBA last_block;
+    BOOLEAN read_only;
+    BOOLEAN removable;
+} fb_media_t;
+
+struct fb_work {
+    /* Only dereference the directory while its filesystem protocol remains installed. */
+    EFI_HANDLE handle;
+    EFI_FILE_IO_INTERFACE *fs;
+    EFI_FILE_PROTOCOL *dir;
+    fb_media_t media;
+    fb_entry_t *pending;
+    UINTN count, capacity, reads;
+    UINT8 *buffer;
+    UINTN buffer_size;
+
+    EFI_HANDLE parent_handle;
+    EFI_FILE_IO_INTERFACE *parent_fs;
+    fb_media_t parent_media;
+    CHAR16 parent_path[FB_PATH_MAX];
+    fb_entry_t *parent;
+    UINTN parent_count, parent_cursor, parent_scroll;
+};
+
 static void fb_strcpy(CHAR16 *dst, const CHAR16 *src) {
     UINTN i = 0;
     while (src[i]) { dst[i] = src[i]; i++; }
@@ -87,18 +120,42 @@ void fb_format_size(UINT64 size, CHAR16 *buf, UINTN cap) {
     }
 }
 
-static EFI_FILE_PROTOCOL* open_root_on_handle(EFI_HANDLE h) {
+static EFI_FILE_IO_INTERFACE *filesystem(EFI_HANDLE h) {
     if (!h) return NULL;
     EFI_FILE_IO_INTERFACE *io = NULL;
-    if (EFI_ERROR(BS->HandleProtocol(h, &gEfiSimpleFileSystemProtocolGuid, (void**)&io)) || !io)
+    if (EFI_ERROR(BS->HandleProtocol(h, &gEfiSimpleFileSystemProtocolGuid, (void **)&io)))
         return NULL;
+    return io;
+}
+
+static EFI_FILE_PROTOCOL *open_root(EFI_FILE_IO_INTERFACE *io) {
     EFI_FILE_PROTOCOL *root = NULL;
-    if (EFI_ERROR(io->OpenVolume(io, &root))) return NULL;
+    if (!io || EFI_ERROR(io->OpenVolume(io, &root))) return NULL;
     return root;
 }
 
+static int get_media(EFI_HANDLE h, fb_media_t *id) {
+    EFI_BLOCK_IO *io = NULL;
+    *id = (fb_media_t){0};
+    if (EFI_ERROR(BS->HandleProtocol(h, &gEfiBlockIoProtocolGuid, (void **)&io)))
+        return 1; /* Some firmware filesystems have no Block I/O device. */
+    if (!io || !io->Media || !io->Media->MediaPresent) return 0;
+    EFI_BLOCK_IO_MEDIA *m = io->Media;
+    *id = (fb_media_t){ io, m->MediaId, m->BlockSize, m->LastBlock,
+                       m->ReadOnly, m->RemovableMedia };
+    return 1;
+}
+
+static int same_media(EFI_HANDLE h, const fb_media_t *expected) {
+    fb_media_t current;
+    return get_media(h, &current) && current.io == expected->io &&
+           current.id == expected->id && current.block_size == expected->block_size &&
+           current.last_block == expected->last_block &&
+           current.read_only == expected->read_only && current.removable == expected->removable;
+}
+
 static int volume_has_path(EFI_HANDLE h, CHAR16 *path) {
-    EFI_FILE_PROTOCOL *root = open_root_on_handle(h);
+    EFI_FILE_PROTOCOL *root = open_root(filesystem(h));
     if (!root) return 0;
     EFI_FILE_PROTOCOL *f = NULL;
     EFI_STATUS st = root->Open(root, &f, path, EFI_FILE_MODE_READ, 0);
@@ -107,17 +164,44 @@ static int volume_has_path(EFI_HANDLE h, CHAR16 *path) {
     return !EFI_ERROR(st);
 }
 
-static void fb_clear_entries(fb_t *s) {
-    if (!s) return;
-    for (UINTN i = 0; i < s->entry_count; i++) {
-        if (s->entries[i].name) efi_free_pool(s->entries[i].name);
-    }
-    if (s->entries) { efi_free_pool(s->entries); s->entries = NULL; }
+static void free_entries(fb_entry_t *entries, UINTN count) {
+    for (UINTN i = 0; i < count; i++) efi_free_pool(entries[i].name);
+    efi_free_pool(entries);
+}
+
+static void clear_listing(fb_t *s) {
+    free_entries(s->entries, s->entry_count);
+    s->entries = NULL;
     s->entry_count = 0;
     s->cursor = 0;
     s->scroll = 0;
     s->truncated = 0;
     s->read_error = 0;
+}
+
+static void close_directory(struct fb_work *w) {
+    /* A driver that removed its SFS interface owns the lifetime of its handles. */
+    if (w->dir && filesystem(w->handle) == w->fs) w->dir->Close(w->dir);
+    w->dir = NULL;
+}
+
+static void cancel_listing(fb_t *s) {
+    struct fb_work *w = s->work;
+    if (!w) return;
+    close_directory(w);
+    free_entries(w->pending, w->count);
+    w->pending = NULL;
+    w->count = w->capacity = w->reads = 0;
+    w->handle = NULL;
+    w->fs = NULL;
+    s->loading = 0;
+}
+
+static void clear_parent(struct fb_work *w) {
+    free_entries(w->parent, w->parent_count);
+    w->parent = NULL;
+    w->parent_count = 0;
+    w->parent_handle = NULL;
 }
 
 static void fb_free_volumes(fb_t *s) {
@@ -133,25 +217,25 @@ static void fb_free_volumes(fb_t *s) {
 
 void fb_free(fb_t *s) {
     if (!s) return;
-    fb_clear_entries(s);
+    cancel_listing(s);
+    clear_listing(s);
+    if (s->work) {
+        clear_parent(s->work);
+        efi_free_pool(s->work->buffer);
+        efi_free_pool(s->work);
+        s->work = NULL;
+    }
     fb_free_volumes(s);
     s->path[0] = 0;
 }
 
 int fb_init(fb_t *s) {
     if (!s) return 0;
-    s->vols = NULL;
-    s->vol_count = 0;
-    s->vol_cur = 0;
-    s->entries = NULL;
-    s->entry_count = 0;
-    s->cursor = 0;
-    s->scroll = 0;
-    s->path[0] = 0;
+    ZeroMem(s, sizeof(*s));
 
     UINTN n = 0;
     EFI_HANDLE *hs = efi_locate_handle_buffer(&gEfiSimpleFileSystemProtocolGuid, &n);
-    if (!hs || n == 0) return 0;
+    if (!hs || n == 0) { efi_free_pool(hs); return 0; }
 
     EFI_HANDLE boot_h = efi_boot_volume_handle();
     UINTN boot_idx = n;
@@ -242,129 +326,258 @@ static int fb_grow(fb_entry_t **arr, UINTN *cap, UINTN need) {
     return 1;
 }
 
+static void sort_entries(fb_entry_t *entries, UINTN count) {
+    if (count < 2) return;
+    fb_entry_t *scratch = efi_allocate_pool(count * sizeof(*scratch));
+    if (!scratch) return;
+
+    fb_entry_t *src = entries, *dst = scratch;
+    for (UINTN width = 1; width < count; width *= 2) {
+        for (UINTN lo = 0; lo < count; lo += 2 * width) {
+            UINTN mid = lo + width < count ? lo + width : count;
+            UINTN hi = mid + width < count ? mid + width : count;
+            UINTN i = lo, j = mid, k = lo;
+            while (i < mid && j < hi)
+                dst[k++] = fb_compare(&src[i], &src[j]) <= 0 ? src[i++] : src[j++];
+            while (i < mid) dst[k++] = src[i++];
+            while (j < hi) dst[k++] = src[j++];
+        }
+        fb_entry_t *swap = src;
+        src = dst;
+        dst = swap;
+    }
+
+    if (src != entries) CopyMem(entries, src, count * sizeof(*entries));
+    efi_free_pool(scratch);
+}
+
+static int finish_listing(fb_t *s) {
+    struct fb_work *w = s->work;
+    close_directory(w);
+    sort_entries(w->pending, w->count);
+    s->entries = w->pending;
+    s->entry_count = w->count;
+    s->cursor = s->scroll = 0;
+    w->pending = NULL;
+    w->count = w->capacity = w->reads = 0;
+    s->loading = 0;
+    return 1;
+}
+
+static int abandon_media(fb_t *s) {
+    cancel_listing(s);
+    clear_listing(s);
+    clear_parent(s->work);
+    s->read_error = 1;
+    return 1;
+}
+
 int fb_list(fb_t *s) {
     if (!s || s->vol_cur >= s->vol_count) return 0;
-    fb_clear_entries(s);
-
-    EFI_FILE_PROTOCOL *root = open_root_on_handle(s->vols[s->vol_cur].handle);
-    if (!root) { s->read_error = 1; return 0; }
-    EFI_FILE_PROTOCOL *dir = NULL;
-    EFI_STATUS os = root->Open(root, &dir, s->path, EFI_FILE_MODE_READ, 0);
-    if ((EFI_ERROR(os) || !dir) && s->path[0] == '\\' && s->path[1] == 0) {
-        os = root->Open(root, &dir, L"", EFI_FILE_MODE_READ, 0);
+    cancel_listing(s);
+    clear_listing(s);
+    if (!s->work) {
+        s->work = efi_allocate_pool(sizeof(*s->work));
+        if (!s->work) {
+            s->truncated = 1;
+            return 0;
+        }
+        ZeroMem(s->work, sizeof(*s->work));
     }
-    if (EFI_ERROR(os) || !dir) {
-        root->Close(root);
-        s->read_error = 1;
+    s->loading = 1;
+    return 1;
+}
+
+static EFI_STATUS open_directory(fb_t *s) {
+    struct fb_work *w = s->work;
+    w->handle = s->vols[s->vol_cur].handle;
+    w->fs = filesystem(w->handle);
+    if (!w->fs) return EFI_UNSUPPORTED;
+    if (!get_media(w->handle, &w->media)) return EFI_NO_MEDIA;
+
+    EFI_FILE_PROTOCOL *root = NULL;
+    EFI_STATUS st = w->fs->OpenVolume(w->fs, &root);
+    if (EFI_ERROR(st) || !root) return EFI_ERROR(st) ? st : EFI_DEVICE_ERROR;
+
+    EFI_FILE_PROTOCOL *dir = NULL;
+    st = root->Open(root, &dir, s->path, EFI_FILE_MODE_READ, 0);
+    if (st != EFI_MEDIA_CHANGED && st != EFI_NO_MEDIA &&
+        (EFI_ERROR(st) || !dir) && s->path[0] == '\\' && !s->path[1]) {
+        dir = NULL;
+        st = root->Open(root, &dir, L"", EFI_FILE_MODE_READ, 0);
+    }
+    root->Close(root);
+    if (EFI_ERROR(st) || !dir) return EFI_ERROR(st) ? st : EFI_DEVICE_ERROR;
+    w->dir = dir;
+    return EFI_SUCCESS;
+}
+
+/* A few firmware drivers return several records in one directory read. */
+static int append_records(fb_t *s, UINT8 *buf, UINTN size) {
+    struct fb_work *w = s->work;
+    UINTN min_record = SIZE_OF_EFI_FILE_INFO + sizeof(CHAR16);
+    while (size) {
+        if (size < min_record) {
+            s->read_error = 1;
+            return 0;
+        }
+        EFI_FILE_INFO info;
+        CopyMem(&info, buf, SIZE_OF_EFI_FILE_INFO);
+        if (info.Size < min_record || info.Size > size || info.Size % sizeof(CHAR16)) {
+            s->read_error = 1;
+            return 0;
+        }
+
+        UINTN space = ((UINTN)info.Size - SIZE_OF_EFI_FILE_INFO) / sizeof(CHAR16);
+        const CHAR16 *name = (const CHAR16 *)(buf + SIZE_OF_EFI_FILE_INFO);
+        UINTN nlen = 0;
+        while (nlen < space && name[nlen]) nlen++;
+        if (nlen == space) {
+            s->read_error = 1;
+            return 0;
+        }
+
+        if (nlen >= FB_NAME_MAX) {
+            s->truncated = 1;
+        } else if (nlen && !(name[0] == '.' &&
+                    (nlen == 1 || (nlen == 2 && name[1] == '.')))) {
+            if (w->count == FB_MAX_ENTRIES ||
+                (w->count == w->capacity &&
+                 !fb_grow(&w->pending, &w->capacity, w->count + 1))) {
+                s->truncated = 1;
+                return 0;
+            }
+            CHAR16 *copy = efi_allocate_pool((nlen + 1) * sizeof(CHAR16));
+            if (!copy) {
+                s->truncated = 1;
+                return 0;
+            }
+            CopyMem(copy, (void *)name, (nlen + 1) * sizeof(CHAR16));
+            w->pending[w->count++] = (fb_entry_t){
+                copy, info.FileSize, (info.Attribute & EFI_FILE_DIRECTORY) != 0
+            };
+        }
+        buf += (UINTN)info.Size;
+        size -= (UINTN)info.Size;
+    }
+    return 1;
+}
+
+int fb_poll(fb_t *s) {
+    if (!s || !s->loading) return 0;
+    struct fb_work *w = s->work;
+    UINT64 started = efi_get_tick();
+    if (!w->dir) {
+        EFI_STATUS st = open_directory(s);
+        if (st == EFI_MEDIA_CHANGED || st == EFI_NO_MEDIA) return abandon_media(s);
+        if (EFI_ERROR(st)) {
+            s->read_error = 1;
+            return finish_listing(s);
+        }
+    } else if (filesystem(w->handle) != w->fs || !same_media(w->handle, &w->media)) {
+        return abandon_media(s);
+    }
+
+    UINT8 stackbuf[1024] __attribute__((aligned(8)));
+    for (UINTN i = 0; i < FB_READ_BATCH; i++) {
+        if (w->reads >= FB_MAX_READS) {
+            s->truncated = 1;
+            return finish_listing(s);
+        }
+
+        UINT8 *buf = w->buffer ? w->buffer : stackbuf;
+        UINTN capacity = w->buffer ? w->buffer_size : sizeof(stackbuf);
+        UINTN size = capacity;
+        EFI_STATUS st = w->dir->Read(w->dir, &size, buf);
+        w->reads++;
+        if (st == EFI_MEDIA_CHANGED || st == EFI_NO_MEDIA) return abandon_media(s);
+        if (st == EFI_BUFFER_TOO_SMALL && size > capacity) {
+            UINT8 *larger = size <= FB_MAX_READ_BUFFER ? efi_allocate_pool(size) : NULL;
+            if (!larger) {
+                s->truncated = 1;
+                return finish_listing(s);
+            }
+            efi_free_pool(w->buffer);
+            w->buffer = larger;
+            w->buffer_size = size;
+        } else {
+            if (EFI_ERROR(st) || size > capacity) {
+                s->read_error = 1;
+                return finish_listing(s);
+            }
+            if (!size || !append_records(s, buf, size)) return finish_listing(s);
+        }
+        if (efi_get_tick() - started >= FB_READ_BUDGET_MS) break;
+    }
+    return 0;
+}
+
+static int same_directory_path(CHAR16 *a, CHAR16 *b) {
+    UINTN an = StrLen(a), bn = StrLen(b);
+    while (an > 1 && a[an - 1] == '\\') an--;
+    while (bn > 1 && b[bn - 1] == '\\') bn--;
+    if (an != bn) return 0;
+    for (UINTN i = 0; i < an; i++) if (a[i] != b[i]) return 0;
+    return 1;
+}
+
+static void remember_parent(fb_t *s) {
+    struct fb_work *w = s->work;
+    if (!w) return;
+    clear_parent(w);
+    /* fb_enter validated this listing's identity. Cache only read-only, fixed media. */
+    if (s->loading || s->read_error || s->truncated || !s->entry_count ||
+        s->entry_count > FB_CACHE_MAX_ENTRIES || !w->media.io ||
+        w->media.removable || !w->media.read_only)
+        return;
+
+    w->parent_handle = w->handle;
+    w->parent_fs = w->fs;
+    w->parent_media = w->media;
+    fb_strcpy(w->parent_path, s->path);
+    w->parent = s->entries;
+    w->parent_count = s->entry_count;
+    w->parent_cursor = s->cursor;
+    w->parent_scroll = s->scroll;
+    s->entries = NULL;
+    s->entry_count = 0;
+}
+
+static int restore_parent(fb_t *s) {
+    struct fb_work *w = s->work;
+    if (!w || !w->parent) return 0;
+    EFI_HANDLE h = s->vols[s->vol_cur].handle;
+    if (h != w->parent_handle || !same_directory_path(s->path, w->parent_path) ||
+        filesystem(h) != w->parent_fs || !same_media(h, &w->parent_media)) {
+        clear_parent(w);
         return 0;
     }
 
-    UINTN cap = 0;
-    fb_entry_t *arr = NULL;
-    UINTN count = 0;
-    int truncated = 0;
-    int stop = 0;
+    cancel_listing(s);
+    clear_listing(s);
+    w->handle = w->parent_handle;
+    w->fs = w->parent_fs;
+    w->media = w->parent_media;
+    s->entries = w->parent;
+    s->entry_count = w->parent_count;
+    s->cursor = w->parent_cursor;
+    s->scroll = w->parent_scroll;
+    w->parent = NULL;
+    w->parent_count = 0;
+    w->parent_handle = NULL;
+    return 1;
+}
 
-    UINT8 sbuf[1024] __attribute__((aligned(8)));
-    UINTN reads = 0;
-    for (; reads < FB_MAX_READS && !stop; reads++) {
-        if (count >= FB_MAX_ENTRIES) { truncated = 1; break; }
-        UINT8 *buf = sbuf;
-        UINT8 *heap = NULL;
-        UINTN size = sizeof(sbuf);
-        UINTN bufsize = sizeof(sbuf);
-        EFI_STATUS st = dir->Read(dir, &size, buf);
-        if (st == EFI_BUFFER_TOO_SMALL && size > sizeof(sbuf)) {
-            if (size > 65536) { truncated = 1; break; }
-            heap = efi_allocate_pool(size);
-            if (!heap) { truncated = 1; break; }
-            buf = heap;
-            bufsize = size;
-            st = dir->Read(dir, &size, buf);
-        }
-        if (EFI_ERROR(st) || size == 0) {
-            if (heap) efi_free_pool(heap);
-            if (EFI_ERROR(st)) s->read_error = 1;
-            break;
-        }
-        if (size > bufsize) size = bufsize;
-
-        UINT8 *ptr = buf;
-        UINT8 *end = buf + size;
-        while (ptr + SIZE_OF_EFI_FILE_INFO + sizeof(CHAR16) <= end &&
-               count < FB_MAX_ENTRIES && !stop) {
-            EFI_FILE_INFO *info = (EFI_FILE_INFO *)ptr;
-            UINTN avail = (UINTN)(end - ptr);
-            CHAR16 *fn = info->FileName;
-            UINTN fn_max = (avail - SIZE_OF_EFI_FILE_INFO) / sizeof(CHAR16);
-            int keep = 1;
-            if (fn_max >= 2 && fn[0] == '.' &&
-                (fn[1] == 0 || (fn_max >= 3 && fn[1] == '.' && fn[2] == 0)))
-                keep = 0;
-            if (keep) {
-                UINTN nlen = 0;
-                while (nlen < fn_max && fn[nlen]) nlen++;
-                if (nlen == fn_max) {
-                    s->read_error = 1;
-                    stop = 1;
-                    break;
-                }
-                if (nlen > 0 && nlen < FB_NAME_MAX) {
-                    if (count == cap && !fb_grow(&arr, &cap, count + 1)) {
-                        truncated = 1; stop = 1; break;
-                    }
-                    fb_entry_t *e = &arr[count++];
-                    e->name = efi_allocate_pool((nlen + 1) * sizeof(CHAR16));
-                    if (!e->name) {
-                        count--; truncated = 1; stop = 1; break;
-                    }
-                    for (UINTN i = 0; i <= nlen; i++) e->name[i] = fn[i];
-                    e->size = info->FileSize;
-                    e->is_dir = (info->Attribute & EFI_FILE_DIRECTORY) != 0;
-                }
-            }
-            UINTN step = info->Size;
-            if (step < SIZE_OF_EFI_FILE_INFO + sizeof(CHAR16) ||
-                step > (UINTN)(end - ptr)) break;
-            ptr += step;
-        }
-        if (heap) efi_free_pool(heap);
-        if (count >= FB_MAX_ENTRIES) truncated = 1;
-    }
-    if (reads == FB_MAX_READS) truncated = 1;
-
-    dir->Close(dir);
-    root->Close(root);
-
-    if (count > 1) {
-        fb_entry_t *tmp = efi_allocate_pool(count * sizeof(fb_entry_t));
-        if (tmp) {
-            for (UINTN i = 0; i < count; i++) tmp[i] = arr[i];
-            for (UINTN w = 1; w < count; w *= 2) {
-                for (UINTN lo = 0; lo < count - w; lo += 2 * w) {
-                    UINTN mid = lo + w;
-                    UINTN hi = mid + w;
-                    if (hi > count) hi = count;
-                    UINTN i = lo, j = mid, k = lo;
-                    while (i < mid && j < hi)
-                        tmp[k++] = (fb_compare(&arr[i], &arr[j]) <= 0) ? arr[i++] : arr[j++];
-                    while (i < mid) tmp[k++] = arr[i++];
-                    while (j < hi)  tmp[k++] = arr[j++];
-                }
-                for (UINTN i = 0; i < count; i++) arr[i] = tmp[i];
-            }
-            efi_free_pool(tmp);
-        }
-    }
-
-    s->entries = arr;
-    s->entry_count = count;
-    s->truncated = truncated;
-    return count > 0;
+static int validate_listing(fb_t *s) {
+    struct fb_work *w = s->work;
+    if (w && w->fs && filesystem(w->handle) == w->fs && same_media(w->handle, &w->media))
+        return 1;
+    if (w) abandon_media(s);
+    return 0;
 }
 
 int fb_enter(fb_t *s) {
-    if (!s || s->cursor >= s->entry_count) return 0;
+    if (!s || s->cursor >= s->entry_count || !validate_listing(s)) return 0;
     fb_entry_t *e = &s->entries[s->cursor];
     if (!e->is_dir) return 0;
 
@@ -384,6 +597,7 @@ int fb_enter(fb_t *s) {
     for (UINTN i = 0; i < nlen; i++) tmp[t++] = e->name[i];
     tmp[t++] = '\\';
     tmp[t] = 0;
+    remember_parent(s);
     for (UINTN i = 0; i <= t; i++) s->path[i] = tmp[i];
 
     fb_list(s);
@@ -403,7 +617,7 @@ int fb_up(fb_t *s) {
     } else {
         s->path[cut] = 0;
     }
-    fb_list(s);
+    if (!restore_parent(s)) fb_list(s);
     return 1;
 }
 
@@ -412,6 +626,7 @@ void fb_switch_volume(fb_t *s, int dir) {
     INTN nv = (INTN)s->vol_cur + dir;
     if (nv < 0) nv = (INTN)s->vol_count - 1;
     if (nv >= (INTN)s->vol_count) nv = 0;
+    if (s->work) clear_parent(s->work);
     s->vol_cur = (UINTN)nv;
     fb_strcpy(s->path, L"\\");
     fb_list(s);
@@ -433,7 +648,7 @@ fb_entry_t* fb_cursor(fb_t *s) {
 int fb_boot_apply(fb_t *s, struct gui_state *gui) {
     if (!s || !gui) return 0;
     fb_entry_t *e = fb_cursor(s);
-    if (!e || e->is_dir) return 0;
+    if (!e || e->is_dir || !validate_listing(s)) return 0;
 
     UINTN plen = 0;
     while (s->path[plen]) plen++;

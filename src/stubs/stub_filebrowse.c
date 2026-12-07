@@ -62,6 +62,11 @@ int fb_list(fb_t *s) {
     return 0;
 }
 
+int fb_poll(fb_t *s) {
+    (void)s;
+    return 0;
+}
+
 void fb_move(fb_t *s, int delta) {
     (void)s; (void)delta;
 }
