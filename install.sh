@@ -22,7 +22,7 @@ EXPLICIT_PROFILE=0
 EXPLICIT_FEATURES=0
 FORCE_PROFILE=0
 PROFILE_FROM_BINARY=0
-EFIFS_DEFAULT_VERSION="diskcache-1"
+EFIFS_DEFAULT_VERSION="diskcache-2"
 EFIFS_VERSION="${EFIFS_VERSION:-$EFIFS_DEFAULT_VERSION}"
 EFIFS_URL_OVERRIDDEN="${EFIFS_URL:-}"
 EFIFS_URL="${EFIFS_URL:-https://github.com/IO-ZetZor/EfiFs/releases/download/$EFIFS_VERSION}"
@@ -1753,30 +1753,30 @@ boot_fs_type() {
 
 efifs_sha256_for() {
     case "$1" in
-        btrfs_aa64.efi) echo ea4401759c51e04996814221bbe71dae87c62c20116ac547bee7f160eccae084 ;;
-        btrfs_x64.efi) echo 140f3fa8b959244f52ca05c10997100dc70955865dfe876732838ba0f58ac134 ;;
-        exfat_aa64.efi) echo bc327f1ca87f0e18f1e78eadacd9d9b779aa0ce362164dcf14aa7291bef045a3 ;;
-        exfat_x64.efi) echo 4914c7e94d83a10ad62462adfc5e797520b597fbdb533b550d5fcea0278e0292 ;;
-        ext2_aa64.efi) echo 5574b134fb3b31d689d12f5b19e6bedd96a3e3522fe831c9fcf9d002fa38f6fb ;;
-        ext2_x64.efi) echo 59cf3694c1a0824801642dceac6dddebd505ad6d01ddd9b6f697d4f08845ab70 ;;
-        f2fs_aa64.efi) echo 6bb47b7872ef1caeceb63ccb7476cc1163d689ad557fc0af23b0b1a55ae1a460 ;;
-        f2fs_x64.efi) echo 210d9e266cd23a910eb910745114b477cbbed3e331831d10470a4d86a6ce6b35 ;;
-        hfsplus_aa64.efi) echo 221c6db88d137d2d6b6ba5e215fbae17d13eb500f12ad86397e8acae761947bd ;;
-        hfsplus_x64.efi) echo b4440aa074bb590f5fbe2c0bf478f7b3494fdbea497664996bff5569490940c5 ;;
-        jfs_aa64.efi) echo bb26805fbe61614b16bf568175a4ef92247285a32b76c5ba8368136c541ae196 ;;
-        jfs_x64.efi) echo cde6de04aad26f96bc4d75509b8d10a8749538b93ee0656c2a3bcb5a620b863a ;;
-        nilfs2_aa64.efi) echo 692b9990560ba33384df35135977d9c1c5307ea084618fbe064e010828e2961d ;;
-        nilfs2_x64.efi) echo e030ac8aa881d38ad650e0a50d5f559869e43a9db6be476b8e6edbd551f88fd6 ;;
-        ntfs_aa64.efi) echo b1747590ffa476ce4a4a7319dc0660850ecca4ac9095e0bc5a801aa42d7c1780 ;;
-        ntfs_x64.efi) echo 0d9a202a9fc7068b86357e5f7a912558ec04765361a03b5b919a0a5f17f551c8 ;;
-        reiserfs_aa64.efi) echo dbf58cf20b4c509d33e539631a4ce9a2198ace20d813f3126594f777129246c2 ;;
-        reiserfs_x64.efi) echo 11a7c87438edb5a85b0000dcbba4ac29bb90c3135ae80e132be27278c527ffe9 ;;
-        ufs2_aa64.efi) echo c5888bb2af1c0ce66727dc71ddb4ed1dd3cb4b4d14f34acc9ebfb636042a4896 ;;
-        ufs2_x64.efi) echo 0c86ae72729aa7517a925e4eb37861fd1e205361116d239a3d30099d2cc1fc78 ;;
-        xfs_aa64.efi) echo 59302b58f5bf55d29e854aae1e73e76ec672ce235adf70f913f879ca6f3bb4fb ;;
-        xfs_x64.efi) echo 1eb88aa574b2cf431009159a51e8bd358d24c7281a2920fc14df014a2e7c5da1 ;;
-        zfs_aa64.efi) echo 6d7a07e278beec13b857fd1b2f12c44f2657338eebdd7a6353d8b597f688f7b2 ;;
-        zfs_x64.efi) echo 20968c9525560e1ad666cbcdb6a1629246c20914443404e06b84a7b074a8bd73 ;;
+        btrfs_aa64.efi) echo 8d8afba18d8838f19f6972439fa1d031ce99d64337521c879db6ec0534edc8ad ;;
+        btrfs_x64.efi) echo b7a3c8bbd8a4119509d542d99458c373bb168153f28b43789e9f0d08e31905b1 ;;
+        exfat_aa64.efi) echo ef54e88dd863666411689fdfe17ebe60b973861c67a818af6746565ddd252ab9 ;;
+        exfat_x64.efi) echo cbf1a24c06477a499a971ab20347e83950a4225108ef7358a81745a68a40d119 ;;
+        ext2_aa64.efi) echo 145270d6351b2b017b30f18ba52b84b9fa3639162d355f8a2eeca6175fb37568 ;;
+        ext2_x64.efi) echo fd15b631b6f3a5aaed58a342afc508531a2eb89c0ce62ea788f9635ed23e9d82 ;;
+        f2fs_aa64.efi) echo 57f66f3208f295010029f01292393994769e9407c8b515986b816bf093ad4319 ;;
+        f2fs_x64.efi) echo b93b16389ecec7effa9e1a108399cd81fbb27c461d4ea4ec7a0d748b9a72cc44 ;;
+        hfsplus_aa64.efi) echo 2e27127e9a5c322bd5258ae97d522073729dc8b4b9a0fa1c285aa287318eceb3 ;;
+        hfsplus_x64.efi) echo 2eb25767bc83353b4db78ba85bf98264e13086017ca6c69bbc588619b215f422 ;;
+        jfs_aa64.efi) echo b3e07bd13d6cdecb3b888688c0093e494337fce3b46aae9ce19761597daadd80 ;;
+        jfs_x64.efi) echo f662593a3dcb5a89df9887a9e23a9ad6a296f15e5a18faed61aced11b6770186 ;;
+        nilfs2_aa64.efi) echo a1d858752746826eef001b76970aef5a510e03aefed16a22c34321cce96083c5 ;;
+        nilfs2_x64.efi) echo 19ffb1ae97a6ba18b79cce1b6d805b0ada9b5e5c6b4e05329d405f00fd79b354 ;;
+        ntfs_aa64.efi) echo 7568fa8ef3b86a132dffa1920f45b9af63c174a3297eba4ea98e0eec78c3ca21 ;;
+        ntfs_x64.efi) echo a4e7bb1dda242788cfd1e99d5c35c43662ee7cec9b548a78114b33eb2f95c3cf ;;
+        reiserfs_aa64.efi) echo ef08e5357bd9347818028b9eee9ddfd4e158e65a9a90d2f71dc6ce9e4af31da1 ;;
+        reiserfs_x64.efi) echo d81592f1cbee4276c5e49329e73fecff3e21eec08c52e06c32a2a54f2233c7b6 ;;
+        ufs2_aa64.efi) echo faa4c101b939f957b0213db2b098e8c3411f0badc17005fff2e0c652f8eb2fab ;;
+        ufs2_x64.efi) echo a7a960c0e86261eb675f39c791f25c120aa97d8dd3cd3308d68c31e0ef48a9b5 ;;
+        xfs_aa64.efi) echo 0c17cc99b3f4bb7e67e3356eb5da7eefff2940e25839c14f6b9b36043c401583 ;;
+        xfs_x64.efi) echo 5cf2a3cbdd09f7aa7ef61d222cb6f7d017a3b392b8bbd778f72a24c7dacf6b90 ;;
+        zfs_aa64.efi) echo 2ca73204ac94639c8092c3c724e7131dfe6dc57db73d601adce06757d16c742b ;;
+        zfs_x64.efi) echo ec1abd7fd8d9686a92ba0fdbe9a170f8a44d76b5a59a6bcf1e9aed793f69465f ;;
         *) echo "" ;;
     esac
 }
