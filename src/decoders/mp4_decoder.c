@@ -12,25 +12,31 @@ typedef struct {
 } mp4box_t;
 
 static int mp4_next(mp4box_t *it, mp4box_t *out) {
-    if (it->pos + 8 > it->end) return 0;
+    if (it->pos > it->end) return 0;
+    UINTN remaining = it->end - it->pos;
+    if (remaining < 8) return 0;
+
     const UINT8 *p = it->d + it->pos;
     UINT64 sz = rd32(p);
     UINT32 type = rd32(p + 4);
     UINTN hdr = 8;
     if (sz == 1) {
-        if (it->pos + 16 > it->end) return 0;
+        if (remaining < 16) return 0;
         sz = rd64(p + 8);
         hdr = 16;
     } else if (sz == 0) {
-        sz = it->end - it->pos;
+        sz = remaining;
     }
-    if (sz < hdr || it->pos + sz > it->end) return 0;
+    if (sz < hdr || sz > remaining) return 0;
+    /* The bound above guarantees that narrowing sz to UINTN is safe. */
+    UINTN box_size = (UINTN)sz;
+
     out->d = it->d;
-    out->size = (UINTN)sz;
+    out->size = box_size;
     out->pos = it->pos + hdr;
-    out->end = it->pos + (UINTN)sz;
+    out->end = it->pos + box_size;
     out->type = type;
-    it->pos += (UINTN)sz;
+    it->pos += box_size;
     return 1;
 }
 
