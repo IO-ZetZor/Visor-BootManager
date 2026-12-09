@@ -490,6 +490,14 @@ quiet=0
 # the screen and crops the excess at the center to preserve the aspect ratio.
 # Omit for a solid backdrop. Animated GIFs and MJPEG MP4s play in a loop; the
 # accent palette is taken from the first frame.
+#
+# Six wallpapers ship in \EFI\visor\backgrounds\:
+#   default.png        -
+#   bg0.png            - night city - nemoj
+#   bg1.png            - moonlit lake - Gracile (住崎しう / Sumisaki Shiu)
+#   bg2.png            - dusk field - guiyi_tonghua
+#   bg3.png            - misty forest - isobe_toast
+#   bg4.png            - Rainwash - lobelia_(saclia)
 background=\EFI\visor\backgrounds\default.png
 
 # --- Boot intro --------------------------------------------------------------
