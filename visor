@@ -44,10 +44,17 @@ source_dir_default() {
     printf '%s\n' "${VISOR_SOURCE_DIR:-${XDG_CACHE_HOME:-$(real_home)/.cache}/visor/source}"
 }
 
-say() { printf '\033[1;34m::\033[0m %s\n' "$*"; }
-ok()  { printf '\033[1;32mok\033[0m  %s\n' "$*"; }
-warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
+if [ -n "${NO_COLOR:-}" ] || [ "${TERM:-}" = "dumb" ] || [ ! -t 1 ]; then
+    C_BLUE="" C_GREEN="" C_YELLOW="" C_RED="" C_RESET=""
+else
+    C_BLUE=$'\033[1;34m' C_GREEN=$'\033[1;32m'
+    C_YELLOW=$'\033[1;33m' C_RED=$'\033[1;31m' C_RESET=$'\033[0m'
+fi
+
+say() { printf '%s::%s %s\n' "$C_BLUE" "$C_RESET" "$*"; }
+ok()  { printf '%sok%s  %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+warn() { printf '%s!!%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
+die() { printf '%sxx%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
 
 usage() {
     cat <<'EOF'
@@ -94,6 +101,7 @@ Update options:
   --repo URL         Git repository URL
   --branch NAME      Git branch to track
   --source-dir PATH  Local checkout path (default: ~/.cache/visor/source)
+  --fs TYPE          refresh the filesystem driver for TYPE after updating
   --boot-entry       Ensure a Visor UEFI boot entry exists
   --sign             Sign the updated EFI binary with sbctl
   --force-config     Replace boot.conf with the repo example
@@ -107,6 +115,9 @@ Drivers options:
   --esp PATH         ESP mount point
   --fs TYPE          filesystem type (default: auto-detect from /boot)
   --sign             sign the installed driver with sbctl
+  --list             list installed filesystem drivers
+  --update           refresh the driver to this CLI's pinned EfiFs version
+  --force            reinstall even when the driver is already up to date
 
 Encrypt options:
   --esp PATH         ESP mount point (install the result into \EFI\visor)
@@ -216,9 +227,9 @@ source_dir_candidates() {
     local home
     home="$(real_home)"
     printf '%s\n' "$(script_dir)"
+    printf '%s\n' "$PKG_DATA_DIR"
     printf '%s\n' "$(source_dir_default)"
     printf '%s\n' "${XDG_CACHE_HOME:-$home/.cache}/visor-src"
-    printf '%s\n' "$PKG_DATA_DIR"
 }
 
 is_source_tree() {
@@ -453,9 +464,9 @@ project_or_die() {
 find_encrypt_tool() {
     local c
     for c in "$(script_dir)/tools/visor_encrypt.py" \
+             "$PKG_DATA_DIR/tools/visor_encrypt.py" \
              "$(project_dir)/tools/visor_encrypt.py" \
-             "$(source_dir_default)/tools/visor_encrypt.py" \
-             "$PKG_DATA_DIR/tools/visor_encrypt.py"; do
+             "$(source_dir_default)/tools/visor_encrypt.py"; do
         [ -f "$c" ] && { printf '%s\n' "$c"; return 0; }
     done
     return 1
@@ -466,9 +477,9 @@ find_vbg_tool() {
     local env="${VISOR_VBG_TOOL:-}"
     if [ -n "$env" ] && [ -f "$env" ]; then printf '%s\n' "$env"; return 0; fi
     for c in "$(script_dir)/tools/vbg_encode.py" \
+             "$PKG_DATA_DIR/tools/vbg_encode.py" \
              "$(project_dir)/tools/vbg_encode.py" \
-             "$(source_dir_default)/tools/vbg_encode.py" \
-             "$PKG_DATA_DIR/tools/vbg_encode.py"; do
+             "$(source_dir_default)/tools/vbg_encode.py"; do
         [ -f "$c" ] && { printf '%s\n' "$c"; return 0; }
     done
     return 1
@@ -574,9 +585,9 @@ EOF
         local q="${quality:-3}"
         say "Encoding MJPEG: $input → $out"
         if [ -n "$vf" ]; then
-            ffmpeg -y -i "$input" -vf "$vf" -c:v mjpeg -q:v "$q" -an "$out" || die "ffmpeg failed"
+            ffmpeg -hide_banner -loglevel error -y -i "$input" -vf "$vf" -c:v mjpeg -q:v "$q" -an "$out" || die "ffmpeg failed"
         else
-            ffmpeg -y -i "$input" -c:v mjpeg -q:v "$q" -an "$out" || die "ffmpeg failed"
+            ffmpeg -hide_banner -loglevel error -y -i "$input" -c:v mjpeg -q:v "$q" -an "$out" || die "ffmpeg failed"
         fi
         ok "MJPEG ready: $out ($(du -h "$out" | cut -f1))"
         if [ -n "$esp" ]; then say "Installed: $out"; fi
@@ -886,8 +897,13 @@ EOF
         printf 'warn secure boot state unavailable; bootctl missing\n'
     fi
 
+    local driver_count=0
+    if [ -d "$esp/EFI/visor/drivers" ]; then
+        driver_count="$(find "$esp/EFI/visor/drivers" -maxdepth 1 -type f \
+            \( -iname '*.efi' \) 2>/dev/null | wc -l)"
+    fi
     if [ "$sb_enabled" -eq 1 ] && [ -n "$esp" ] && [ -z "$unreadable" ] &&
-       [ -d "$esp/EFI/visor/drivers" ]; then
+       [ "$driver_count" -gt 0 ]; then
         printf 'warn secure boot enabled with filesystem drivers present; firmware or shim must trust them\n'
     fi
 
@@ -911,7 +927,9 @@ git_default_branch() {
     local ref
     ref="$(git -C "$dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
     ref="${ref#origin/}"
-    [ -n "$ref" ] && printf '%s\n' "$ref"
+    if [ -n "$ref" ]; then
+        printf '%s\n' "$ref"
+    fi
 }
 
 ensure_source_checkout() {
@@ -1008,6 +1026,7 @@ validate_config_file() {
         if (line == "" || substr(line,1,1) == "#") next
         if (in_entry) {
             if (line == "}") {
+                in_entry=0
                 if (!have_name) fail(FILENAME ": entry missing name")
                 if (!have_kernel) fail(FILENAME ": entry missing kernel")
                 in_entry=0
@@ -1022,6 +1041,7 @@ validate_config_file() {
                 if (key == "kernel") have_kernel=1
                 next
             }
+            in_entry=0
             fail(FILENAME ": invalid entry line: " line)
         }
         if (line == "}" || line == "{") next
@@ -1030,6 +1050,9 @@ validate_config_file() {
             have_name=0
             have_kernel=0
             next
+        }
+        if (line ~ /^(entry|linux|windows)([ \t]|$)/) {
+            fail(FILENAME ": entry block must start on its own line: " line)
         }
         if (index(line, "=") > 1) next
         fail(FILENAME ": invalid top-level line: " line)
@@ -1181,7 +1204,8 @@ cmd_version() {
 
     printf 'CLI version: %s\n' "$(cli_version)"
     if [ -n "$binary" ]; then
-        [ -f "$binary" ] || die "EFI file not found: $binary"
+        [ -e "$binary" ] || die "EFI file not found: $binary"
+        [ -f "$binary" ] || die "not a regular file: $binary"
         report_efi_version 'Binary version' "$binary"
     else
         esp="$(resolve_esp "$esp" || true)"
@@ -1629,6 +1653,10 @@ boot_fs_type() {
     printf '%s\n' "$t"
 }
 
+root_fs_type() {
+    findmnt -Uno FSTYPE / 2>/dev/null || true
+}
+
 EFIFS_DEFAULT_VERSION="diskcache-2"
 EFIFS_VERSION="${EFIFS_VERSION:-$EFIFS_DEFAULT_VERSION}"
 
@@ -1698,38 +1726,117 @@ efifs_name_for() {
     esac
 }
 
-cmd_drivers() {
-    local esp=""
-    local fstype=""
-    local sign=0
+file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
+drivers_dir() {
+    printf '%s\n' "$1/EFI/visor/drivers"
+}
+
+list_filesystem_drivers() {
+    local esp="$1"
+    local dir f base fs size sha sig found=0
+
+    dir="$(drivers_dir "$esp")"
+    if [ ! -d "$dir" ]; then
+        say "No filesystem drivers installed."
+        return 0
+    fi
+
+    say "Installed filesystem drivers in $dir:"
+    for f in "$dir"/*.efi "$dir"/*.EFI; do
+        [ -e "$f" ] || continue
+        found=1
+        base="$(basename "$f")"
+        fs="${base%%_*}"
+        [ "$fs" = "$base" ] && fs="unknown"
+        size="$(du -h "$f" 2>/dev/null | cut -f1)"
+        sha="$(file_sha256 "$f" 2>/dev/null || true)"
+        [ -n "$sha" ] || sha="unknown"
+        if command -v sbctl >/dev/null 2>&1; then
+            if sbctl verify "$f" >/dev/null 2>&1; then
+                sig="signed"
+            else
+                sig="unsigned"
+            fi
+        else
+            sig="unknown"
+        fi
+        printf '  %-26s %-8s %6s  sha256 %s  %s\n' "$base" "$fs" "$size" "$sha" "$sig"
+    done
+    if [ "$found" -eq 0 ]; then
+        say "No filesystem drivers installed."
+    fi
+}
+
+fetch_driver() {
+    local url="$1"
+    local out="$2"
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --connect-timeout 15 -o "$out" "$url" || return 1
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 15 -O "$out" "$url" || return 1
+    else
+        warn "curl or wget is required to download the driver"
+        return 1
+    fi
+    if [ "$(head -c2 "$out" 2>/dev/null)" != "MZ" ]; then
+        warn "downloaded file is not an EFI binary"
+        return 1
+    fi
+    return 0
+}
+
+sign_installed_driver() {
+    local dest="$1"
+
+    need_cmd sbctl
+    say "Signing $dest"
+    run_root sbctl sign -s "$dest" || die "signing failed: $dest"
+}
+
+refresh_filesystem_driver() {
+    local esp="$1"
+    local fstype="$2"
+    local force="${3:-0}"
+    local sign_req="${4:-0}"
+    local allow_prompt="${5:-0}"
     local efifs_url="${EFIFS_URL:-https://github.com/IO-ZetZor/EfiFs/releases/download/$EFIFS_VERSION}"
 
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            --esp) esp="$(need_value "$1" "${2:-}")"; shift 2 ;;
-            --fs) fstype="$(need_value "$1" "${2:-}")"; shift 2 ;;
-            --sign) sign=1; shift ;;
-            -h|--help) usage; exit 0 ;;
-            *) die "unknown drivers option: $1" ;;
-        esac
-    done
-
-    esp="$(resolve_esp "$esp")"
-    [ -n "$esp" ] || die "could not find the ESP (pass --esp PATH)"
-    [ -d "$esp/EFI/visor" ] || die "Visor is not installed at $esp/EFI/visor - run 'visor install' first"
-
-    if [ -z "$fstype" ]; then
-        fstype="$(boot_fs_type)"
-        [ -n "$fstype" ] || die "could not detect the /boot filesystem (pass --fs TYPE)"
-        say "Detected kernel filesystem: $fstype"
-    fi
     case "$fstype" in
         vfat|msdos)
-            say "FAT is readable by the firmware already - no driver needed."
+            say "The $fstype boot filesystem is readable by UEFI firmware already - no EfiFs driver is needed."
+            say "Visor only needs a driver for the filesystem holding its kernels and initramfs."
+            say "To install one for another filesystem, pass --fs TYPE (for example: --fs btrfs)."
+            if [ "$allow_prompt" -eq 1 ]; then
+                local root_fs ans=""
+                root_fs="$(root_fs_type)"
+                if [ -n "$root_fs" ] && [ "$root_fs" != "vfat" ] && [ "$root_fs" != "msdos" ] && [ -n "$(efifs_name_for "$root_fs")" ]; then
+                    say "Your root filesystem is $root_fs."
+                    printf 'Install the %s driver for your root filesystem anyway? [y/N] ' "$root_fs"
+                    read -r ans || ans=""
+                    case "${ans,,}" in
+                        y|yes) refresh_filesystem_driver "$esp" "$root_fs" "$force" "$sign_req" 0 ;;
+                        *) say "No driver installed." ;;
+                    esac
+                else
+                    say "No non-FAT root filesystem was detected; pass --fs TYPE to choose one."
+                fi
+            fi
             return 0 ;;
     esac
 
-    local name arch driver tmp
+    local name arch driver dir dest expected installed_sha
+    local tmp="" downloaded=0 existed=0 backup=""
+
     name="$(efifs_name_for "$fstype")"
     [ -n "$name" ] || die "no EfiFs driver known for filesystem '$fstype'"
     case "$(uname -m)" in
@@ -1742,38 +1849,146 @@ cmd_drivers() {
         *)       arch=x64 ;;
     esac
     driver="${name}_${arch}.efi"
+    dir="$(drivers_dir "$esp")"
+    dest="$dir/$driver"
 
-    tmp="$(mktemp)"
-    say "Downloading EfiFs driver $driver ..."
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --connect-timeout 15 -o "$tmp" "$efifs_url/$driver" || { rm -f "$tmp"; die "download failed: $efifs_url/$driver"; }
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q -T 15 -O "$tmp" "$efifs_url/$driver" || { rm -f "$tmp"; die "download failed: $efifs_url/$driver"; }
-    else
+    expected="$(efifs_sha256_for "$driver")"
+    if [ -n "${EFIFS_URL:-}" ] || [ "$EFIFS_VERSION" != "$EFIFS_DEFAULT_VERSION" ]; then
+        expected=""
+    fi
+
+    if [ "$force" -eq 0 ] && [ -f "$dest" ]; then
+        if [ -n "$expected" ]; then
+            installed_sha="$(file_sha256 "$dest" 2>/dev/null || true)"
+            if [ "$installed_sha" = "$expected" ]; then
+                say "$driver is already up to date"
+                [ "$sign_req" -eq 1 ] && sign_installed_driver "$dest"
+                return 0
+            fi
+        else
+            tmp="$(mktemp)"
+            say "Checking EfiFs driver $driver ..."
+            if ! fetch_driver "$efifs_url/$driver" "$tmp"; then
+                rm -f "$tmp"
+                die "download failed: $efifs_url/$driver"
+            fi
+            warn "EFIFS_URL/EFIFS_VERSION overridden - checksum table does not apply"
+            if cmp -s "$tmp" "$dest"; then
+                rm -f "$tmp"
+                say "$driver is already up to date"
+                [ "$sign_req" -eq 1 ] && sign_installed_driver "$dest"
+                return 0
+            fi
+            downloaded=1
+        fi
+    fi
+
+    if [ "$downloaded" -eq 0 ]; then
+        tmp="$(mktemp)"
+        say "Downloading EfiFs driver $driver ..."
+        if ! fetch_driver "$efifs_url/$driver" "$tmp"; then
+            rm -f "$tmp"
+            die "download failed: $efifs_url/$driver"
+        fi
+        if [ -n "$expected" ]; then
+            efifs_verify_sha256 "$tmp" "$driver" || {
+                rm -f "$tmp"
+                die "SHA-256 mismatch for $driver - refusing to install"
+            }
+            say "Driver checksum verified (EfiFs $EFIFS_VERSION)"
+        else
+            warn "EFIFS_URL/EFIFS_VERSION overridden - checksum table does not apply"
+        fi
+    fi
+
+    run_root mkdir -p "$dir" || {
         rm -f "$tmp"
-        die "curl or wget is required to download the driver"
-    fi
-    [ "$(head -c2 "$tmp" 2>/dev/null)" = "MZ" ] || { rm -f "$tmp"; die "downloaded file is not an EFI binary"; }
-    if [ -z "${EFIFS_URL:-}" ] && [ "$EFIFS_VERSION" = "$EFIFS_DEFAULT_VERSION" ]; then
-        efifs_verify_sha256 "$tmp" "$driver" || { rm -f "$tmp"; die "SHA-256 mismatch for $driver - refusing to install"; }
-        say "Driver checksum verified (EfiFs $EFIFS_VERSION)"
-    else
-        warn "EFIFS_URL/EFIFS_VERSION overridden - checksum table does not apply"
+        die "could not create $dir"
+    }
+    if [ -f "$dest" ]; then
+        existed=1
+        backup="$dest.visor-bak"
+        if ! run_root cp -p "$dest" "$backup" 2>/dev/null; then
+            rm -f "$tmp"
+            die "could not back up $dest"
+        fi
     fi
 
-    run_root mkdir -p "$esp/EFI/visor/drivers"
-    run_root install -m 0644 "$tmp" "$esp/EFI/visor/drivers/$driver"
+    if ! run_root install -m 0644 "$tmp" "$dest"; then
+        rm -f "$tmp"
+        [ -n "$backup" ] && run_root rm -f "$backup" || true
+        die "failed to install filesystem driver"
+    fi
     rm -f "$tmp"
-    say "Installed filesystem driver: $esp/EFI/visor/drivers/$driver"
 
-    if [ "$sign" -eq 1 ]; then
+    if [ "$sign_req" -eq 1 ]; then
         need_cmd sbctl
-        say "Signing $esp/EFI/visor/drivers/$driver"
-        run_root sbctl sign -s "$esp/EFI/visor/drivers/$driver"
-    elif command -v mokutil >/dev/null 2>&1 && mokutil --sb-state 2>/dev/null | grep -qi enabled; then
-        warn "Secure Boot is enabled - sign the driver ('visor drivers --sign' or 'visor sign') or it will not load."
+        say "Signing $dest"
+        if ! run_root sbctl sign -s "$dest"; then
+            if [ -n "$backup" ]; then
+                if run_root install -m 0644 "$backup" "$dest"; then
+                    run_root rm -f "$backup" || true
+                    die "signing failed - restored the previous driver"
+                fi
+                die "signing failed and the previous driver could not be restored"
+            fi
+            run_root rm -f "$dest" || true
+            die "signing failed - removed the unsigned driver"
+        fi
+        [ -n "$backup" ] && run_root rm -f "$backup" || true
+    else
+        [ -n "$backup" ] && run_root rm -f "$backup" || true
+        if command -v mokutil >/dev/null 2>&1 && mokutil --sb-state 2>/dev/null | grep -qi enabled; then
+            warn "Secure Boot is enabled - sign the driver ('visor drivers --sign' or 'visor sign') or it will not load."
+        fi
+    fi
+
+    if [ "$existed" -eq 1 ]; then
+        if [ "$force" -eq 1 ]; then
+            say "Reinstalled filesystem driver: $dest"
+        else
+            say "Updated filesystem driver: $dest"
+        fi
+    else
+        say "Installed filesystem driver: $dest"
     fi
     say "Visor loads drivers from \\EFI\\visor\\drivers automatically at boot."
+}
+
+cmd_drivers() {
+    local esp=""
+    local fstype=""
+    local sign=0 list=0 force=0
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --esp) esp="$(need_value "$1" "${2:-}")"; shift 2 ;;
+            --fs) fstype="$(need_value "$1" "${2:-}")"; shift 2 ;;
+            --sign) sign=1; shift ;;
+            --list) list=1; shift ;;
+            --force) force=1; shift ;;
+            --update) shift ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown drivers option: $1" ;;
+        esac
+    done
+
+    esp="$(resolve_esp "$esp")"
+    [ -n "$esp" ] || die "could not find the ESP (pass --esp PATH)"
+    [ -d "$esp/EFI/visor" ] || die "Visor is not installed at $esp/EFI/visor - run 'visor install' first"
+
+    if [ "$list" -eq 1 ]; then
+        list_filesystem_drivers "$esp"
+        return 0
+    fi
+
+    if [ -z "$fstype" ]; then
+        fstype="$(boot_fs_type)"
+        [ -n "$fstype" ] || die "could not detect the /boot filesystem (pass --fs TYPE)"
+        say "Detected kernel filesystem: $fstype"
+    fi
+
+    refresh_filesystem_driver "$esp" "$fstype" "$force" "$sign" 1
 }
 
 remove_boot_entry() {
@@ -1809,10 +2024,12 @@ cmd_uninstall() {
     done
 
     esp="$(resolve_esp "$esp" || true)"
-    if [ -n "$esp" ] && [ -d "$esp/EFI/visor" ]; then
-        say "Removing $esp/EFI/visor"
-        run_root rm -rf "$esp/EFI/visor"
+    if [ -z "$esp" ] || [ ! -d "$esp/EFI/visor" ]; then
+        warn "Visor is not installed at ${esp:-the ESP} - nothing to uninstall"
+        exit 1
     fi
+    say "Removing $esp/EFI/visor"
+    run_root rm -rf "$esp/EFI/visor"
     if [ -n "$cli_dir" ] && [ -f "$cli_dir/visor" ]; then
         say "Removing $cli_dir/visor"
         run_root rm -f "$cli_dir/visor"
@@ -1835,6 +2052,7 @@ cmd_update() {
     local source_dir="${VISOR_SOURCE_DIR:-$(source_dir_default)}"
     local esp=""
     local profile="" features=""
+    local fstype=""
     local boot_entry=0
     local sign=0
     local force_config=0
@@ -1847,6 +2065,7 @@ cmd_update() {
             --repo) repo="$(need_value "$1" "${2:-}")"; shift 2 ;;
             --branch) branch="$(need_value "$1" "${2:-}")"; shift 2 ;;
             --source-dir) source_dir="$(need_value "$1" "${2:-}")"; shift 2 ;;
+            --fs) fstype="$(need_value "$1" "${2:-}")"; shift 2 ;;
             --boot-entry) boot_entry=1; shift ;;
             --sign) sign=1; shift ;;
             --force-config) force_config=1; shift ;;
@@ -1873,6 +2092,29 @@ cmd_update() {
 
     say "Building and installing the updated Visor"
     bash "$source_dir/install.sh" "${install_args[@]}"
+
+    local refresh_driver=0
+    if [ -n "$fstype" ]; then
+        refresh_driver=1
+    elif [ -d "$esp/EFI/visor/drivers" ] && \
+         find "$esp/EFI/visor/drivers" -maxdepth 1 -type f \( -name '*.efi' -o -name '*.EFI' \) | grep -q .; then
+        refresh_driver=1
+    fi
+
+    if [ "$refresh_driver" -eq 1 ]; then
+        if [ -z "$fstype" ]; then
+            fstype="$(boot_fs_type)"
+        fi
+        if [ -n "$fstype" ]; then
+            say "Refreshing the filesystem driver"
+            refresh_filesystem_driver "$esp" "$fstype" 0 "$sign"
+        else
+            warn "could not detect the kernel filesystem - skipping the driver refresh"
+        fi
+    else
+        say "No filesystem drivers installed - skipping the driver refresh"
+    fi
+
     say "Visor is up to date"
 }
 
