@@ -528,8 +528,8 @@ check_build_tools() {
     check_build_dir_writable
 }
 
-check_riscv64_image() {
-    python3 - "$1" <<'PY'
+check_pe_image() {
+    python3 - "$1" "$2" <<'PY'
 import os
 import struct
 import sys
@@ -544,9 +544,7 @@ with open(sys.argv[1], "rb") as image:
         sys.exit(1)
     machine, section_count = struct.unpack_from("<HH", coff, 4)
     optional = image.read(struct.unpack_from("<H", coff, 20)[0])
-    if machine != 0x5064 or len(optional) < 112:
-        sys.exit(1)
-    if optional[:2] != b"\x0b\x02" or optional[68:70] != b"\x0a\x00":
+    if machine != int(sys.argv[2], 0) or len(optional) < 112:
         sys.exit(1)
     file_size = os.fstat(image.fileno()).st_size
     if image.tell() + section_count * 40 > file_size:
@@ -622,7 +620,9 @@ install_cli() {
         ""|*[!A-Za-z0-9._+-]*) version=Unknown ;;
     esac
     tmp="$(mktemp)" || return 1
-    if ! sed "s/^CLI_VERSION=\"@VISOR_CLI_VERSION@\"\$/CLI_VERSION=\"$version\"/" "$CLI_NAME" >"$tmp" ||
+    if ! sed -e "s/^CLI_VERSION=\"@VISOR_CLI_VERSION@\"\$/CLI_VERSION=\"$version\"/" \
+             -e "s|^PKG_DATA_DIR=\"\${VISOR_DATA_DIR:-/usr/share/visor}\"\$|PKG_DATA_DIR=\"\${VISOR_DATA_DIR:-$DATA_DIR}\"|" \
+             "$CLI_NAME" >"$tmp" ||
        ! install -m 0755 "$tmp" "$dst" 2>/dev/null; then
         result=1
     fi
@@ -2014,18 +2014,23 @@ if [ "$DO_BUILD" -eq 1 ]; then
         verify_manifest "$EFI_NAME" "$RESOLVED"
     fi
 fi
-if [ "$DRY_RUN" -eq 0 ]; then
+if [ "$DO_BUILD" -eq 0 ]; then
     [ -f "$EFI_NAME" ] || die "$EFI_NAME not found - build first or drop --no-build."
 fi
 
-if [ "$ARCH" = riscv64 ]; then
-    if [ "$DRY_RUN" -eq 0 ] || { [ "$DO_BUILD" -eq 0 ] && [ -f "$EFI_NAME" ]; }; then
-        command -v python3 >/dev/null 2>&1 || die "python3 is required to validate the RISC-V EFI image."
-        check_riscv64_image "$EFI_NAME" || die "$EFI_NAME is not a valid RISC-V 64-bit EFI application."
-    fi
-elif command -v objdump >/dev/null 2>&1; then
-    if ! objdump -h "$EFI_NAME" 2>/dev/null | grep -q '\.text'; then
-        die "$EFI_NAME looks malformed (no .text section) - refusing to install."
+if [ -f "$EFI_NAME" ]; then
+    case "$ARCH" in
+        riscv64) pe_machine="0x5064" ;;
+        aarch64) pe_machine="0xAA64" ;;
+        *)       pe_machine="" ;;
+    esac
+    if [ -n "$pe_machine" ]; then
+        command -v python3 >/dev/null 2>&1 || die "python3 is required to validate the $ARCH EFI image."
+        check_pe_image "$EFI_NAME" "$pe_machine" || die "$EFI_NAME is not a valid $ARCH EFI application."
+    elif command -v objdump >/dev/null 2>&1; then
+        if ! objdump -h "$EFI_NAME" 2>/dev/null | grep -q '\.text'; then
+            die "$EFI_NAME looks malformed (no .text section) - refusing to install."
+        fi
     fi
 fi
 
