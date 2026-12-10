@@ -116,8 +116,12 @@ def main() -> int:
             print(f"input file not found: {inp}", file=sys.stderr)
             return 1
 
-    password = getpass.getpass("Password: ")
-    confirm = getpass.getpass("Confirm: ")
+    try:
+        password = getpass.getpass("Password: ")
+        confirm = getpass.getpass("Confirm: ")
+    except (EOFError, KeyboardInterrupt):
+        print("password prompt cancelled", file=sys.stderr)
+        return 1
     if password != confirm:
         print("passwords do not match", file=sys.stderr)
         return 1
