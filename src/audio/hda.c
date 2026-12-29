@@ -338,7 +338,7 @@ typedef struct {
 
     UINT8    codec_addr;
     UINT8    afg_nid;
-    UINT32   vendor;
+    UINT32   codec_id;
 
     widget_t widgets[MAX_WIDGETS];
     UINTN    widget_count;
@@ -674,7 +674,7 @@ static int codec_claim(hda_t *h, UINT8 addr) {
     if (vid == 0 || vid == 0xFFFFFFFF) return -1;
 
     h->cmd_timeout_us = CODEC_TIMEOUT_US;
-    h->vendor = vid >> 16;
+    h->codec_id = vid;
 
     UINT32 sub = codec_param(h, 0, P_SUBORDINATE_NODE);
     UINT8 start = (UINT8)((sub >> 16) & 0xFF);
@@ -1027,8 +1027,15 @@ static void silence_other_outputs(hda_t *h) {
     }
 }
 
+static void select_output_gain(hda_t *h) {
+    if (h->pin_dev != DEV_HP_OUT) return;
+    /* Only the CX11880 headphone DAC was calibrated at 63/74 steps. */
+    if (h->codec_id == 0x14F11F86u) { h->gain_num = 6; h->gain_den = 7; }
+    else { h->gain_num = 1; h->gain_den = 2; }
+}
+
 static int configure_path(hda_t *h) {
-    if (h->pin_dev == DEV_HP_OUT) { h->gain_num = 1; h->gain_den = 2; }
+    select_output_gain(h);
 
     codec_write_saved(h, VERB12(h->afg_nid, V_GET_POWER_STATE, 0),
                       VERB12(h->afg_nid, V_SET_POWER_STATE, 0), 0x0F,
@@ -1247,7 +1254,7 @@ static void hda_log_state(hda_t *h, const CHAR16 *when) {
     SPrint(msg, sizeof(msg),
            L"hda: %s - codec %04x afg 0x%02x, gpio n=%u mask=%02x dir=%02x "
            L"data=%02x sticky=%02x",
-           when, (unsigned int)h->vendor, (unsigned int)h->afg_nid,
+           when, (unsigned int)(h->codec_id >> 16), (unsigned int)h->afg_nid,
            (unsigned int)(count & 0xFF), (unsigned int)(mask & 0xFF),
            (unsigned int)(dir & 0xFF), (unsigned int)(data & 0xFF),
            (unsigned int)(sticky & 0xFF));
