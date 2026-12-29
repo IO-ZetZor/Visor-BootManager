@@ -453,6 +453,13 @@ void gui_rbd_screen(gui_state_t *state);
 
 UINT32 rbd_scene_duration_ms(void);
 
+/* An explicit return to the menu must wait even with instant boot enabled. */
+static inline void gui_require_choice(gui_state_t *state) {
+    state->timeout = -1;
+    state->timeout_active = 0;
+    state->running = 1;
+}
+
 boot_entry_t* gui_run(gui_state_t *state);
 
 EFI_STATUS gui_prompt_password(gui_state_t *state, CHAR16 *title, CHAR16 *hint,

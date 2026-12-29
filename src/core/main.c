@@ -804,11 +804,12 @@ select_entry:
              * configuration asks for, not the text fallback chosen above. */
             main_gui_ensure(&gui, &config, loader_pick, &text_mode, &gui_started,
                         &keep_firmware_screen);
+            force_menu = 1;
         }
     }
 
     if (!autobooted && !retry_selected) {
-
+        if (force_menu) gui_require_choice(&gui);
         ST->ConIn->Reset(ST->ConIn, FALSE);
         if (!text_mode && !gui_closed && config.background && !gui.background) {
             efi_log(L"main: loading background image");
