@@ -362,6 +362,10 @@ endif
 
 $(OBJS): | $(GEN_H)
 
+# LoaderInfo embeds VISOR_VERSION via CFLAGS. The manifest tracks its value
+# across incremental builds, including command-line version overrides.
+$(OBJDIR)/boot/loader_iface.o: $(GEN_C)
+
 $(OBJDIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(@D)
 	$(CC) $(EFI_CFLAGS) \
