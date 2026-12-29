@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CALLER_DIR="$(pwd -P)"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 ESP=""
@@ -1589,7 +1590,11 @@ profile_record_write() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --esp)          need_value "$1" "${2:-}"; ESP="$OPTVAL"; shift 2 ;;
+        --esp)
+            need_value "$1" "${2:-}"
+            ESP="$OPTVAL"
+            [[ "$ESP" = /* ]] || ESP="$CALLER_DIR/$ESP"
+            shift 2 ;;
         --arch)         need_value "$1" "${2:-}"; ARCH="$OPTVAL"; shift 2 ;;
         --profile)      need_value "$1" "${2:-}"; EXPLICIT_PROFILE=1; PROFILE="$OPTVAL"; shift 2 ;;
         --features)     need_value "$1" "${2:-}"; EXPLICIT_FEATURES=1; FEATURES="$OPTVAL"; shift 2 ;;
