@@ -43,6 +43,14 @@ static int bls_accum(CHAR16 **dst, CHAR16 *val, CHAR16 separator) {
     return 1;
 }
 
+/* Menu selection borrows all three paths/options from the deployment. */
+static int bls_set_cmdline(deployment_t *d, CHAR16 *options, CHAR16 *defaults) {
+    if (!options && defaults && !dc_foreign_volume && entry_takes_default_cmdline(d->kernel, 0))
+        options = defaults;
+    d->cmdline = options ? efi_strdup(options) : NULL;
+    return !options || d->cmdline != NULL;
+}
+
 static int bls_arch_ok(CHAR16 *arch) {
     if (!arch || !arch[0]) return 1;
 #if defined(__x86_64__)
@@ -441,13 +449,12 @@ int bls_detect(config_t *config, int quick) {
             deps[k].version    = r->version ? efi_strdup(r->version) : efi_strdup(L"unknown");
             deps[k].kernel     = bls_path_dup(r->kernel);
             deps[k].initrd     = bls_path_dup(r->initrd);
-            deps[k].cmdline    = r->options ? efi_strdup(r->options) : NULL;
+            if (!bls_set_cmdline(&deps[k], r->options, config->def_cmdline)) deps_ok = 0;
             deps[k].bls_path   = r->conf ? efi_strdup(r->conf) : NULL;
             deps[k].role       = (k == 0) ? DEPLOY_CURRENT : (k == 1 ? DEPLOY_ROLLBACK : DEPLOY_OLDER);
             deps[k].tries_left = r->tries_left;
             deps[k].tries_done = r->tries_done;
             if (!deps[k].version || !deps[k].kernel ||
-                (r->options && !deps[k].cmdline) ||
                 (r->initrd && !deps[k].initrd) ||
                 (r->conf && !deps[k].bls_path))
                 deps_ok = 0;
