@@ -272,8 +272,9 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
         else if (uc == 'S') { state->action = VISOR_ACTION_SHUTDOWN; state->running = 0; }
         else if (uc == 'R') { state->action = VISOR_ACTION_REBOOT; state->running = 0; }
         else if (uc == 'F') { state->action = VISOR_ACTION_FIRMWARE; state->running = 0; }
-        else if (key.UnicodeChar == 0x1B) {
+        else if (key.UnicodeChar == 0x1B || (!key.UnicodeChar && key.ScanCode == SCAN_ESC)) {
             efi_log(L"input: Esc pressed at the menu - opening options/rescue console");
+            if (cursor < n) state->selected = cursor;
             state->action = VISOR_ACTION_RESCUE;
             state->running = 0;
         }
@@ -311,11 +312,6 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
                 case SCAN_END:
                     cursor = total - 1;
                     need_redraw = 1;
-                    break;
-                case SCAN_ESC:
-                    efi_log(L"input: Esc pressed at the menu - opening options/rescue console");
-                    state->action = VISOR_ACTION_RESCUE;
-                    state->running = 0;
                     break;
             }
         }
