@@ -125,7 +125,7 @@ typedef struct boot_entry {
     CHAR16 *name;
     CHAR16 *icon_path;
     CHAR16 *kernel_path;
-    CHAR16 *initrd_path;
+    CHAR16 *initrd_path; /* Repeated BLS paths are newline-separated, preserving spaces. */
     CHAR16 *cmdline;
     CHAR16 *uuid;
     UINTN index;

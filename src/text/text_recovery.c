@@ -269,11 +269,12 @@ static void print_wrapped(UINTN *row, UINTN rows, UINTN cols,
         return;
     }
     for (UINTN i = 0; v[i]; i++) {
-        if (k >= w) {
+        if (k >= w || v[i] == '\n') {
             buf[k] = 0;
             out_line(row, rows, cols, VT_NORMAL, buf);
             k = 0;
             for (UINTN p = 0; p < prefix && k < w; p++) buf[k++] = L' ';
+            if (v[i] == '\n') continue;
         }
         buf[k++] = v[i];
     }

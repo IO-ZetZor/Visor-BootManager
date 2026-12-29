@@ -37,6 +37,7 @@ EFI_STATUS linux_raw_handover(boot_entry_t *entry, EFI_SYSTEM_TABLE *st,
 void free_file_buffer_wipe(efi_file_buffer_t *buf);
 void free_file_buffer_maybe_wipe(efi_file_buffer_t *buf, int sensitive);
 void entry_volume_close(entry_volume_t *keep);
+efi_file_buffer_t *load_entry_initrd(boot_entry_t *entry, entry_volume_t *keep);
 efi_file_buffer_t* load_entry_file(CHAR16 *path, CHAR16 *uuid,
                                           EFI_HANDLE volume,
                                           int encrypted, CHAR16 *password,

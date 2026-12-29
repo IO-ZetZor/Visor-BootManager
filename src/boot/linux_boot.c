@@ -1,6 +1,57 @@
 /* linux_boot.c - the boot handover: verify, register initrd, StartImage */
 #include "linux_internal.h"
 
+/* BLS permits multiple initrd lines. Preserve their order and align the
+ * start of each archive without treating spaces in names as separators. */
+efi_file_buffer_t *load_entry_initrd(boot_entry_t *entry, entry_volume_t *keep) {
+    CHAR16 *paths = entry->initrd_path;
+    UINTN count = 1;
+    for (CHAR16 *p = paths; *p; p++) if (*p == '\n') count++;
+    if (count == 1)
+        return load_entry_file(paths, entry->uuid, entry->hp_volume,
+                               entry->initrd_encrypted, entry->decrypt_password, NULL, keep);
+
+    efi_file_buffer_t *out = NULL, **parts;
+    if (count > ~(UINTN)0 / sizeof(*parts)) return NULL;
+    parts = efi_allocate_pool(count * sizeof(*parts));
+    if (!parts) return NULL;
+    CHAR16 *copy = efi_strdup(paths);
+    UINTN used = 0, total = 0;
+    if (!copy) goto done;
+    CHAR16 *path = copy;
+    while (used < count) {
+        CHAR16 *end = path;
+        while (*end && *end != '\n') end++;
+        *end = 0;
+        if (!*path) goto done;
+        efi_file_buffer_t *part = load_entry_file(path, entry->uuid, entry->hp_volume,
+            entry->initrd_encrypted, entry->decrypt_password, NULL, keep);
+        if (!part) goto done;
+        parts[used++] = part;
+        UINTN pad = pad4(total);
+        if (!part->data || !part->size || total > ~(UINTN)0 - pad ||
+            part->size > ~(UINTN)0 - total - pad) goto done;
+        total += pad + part->size;
+        path = end + 1;
+    }
+    out = efi_allocate_pool(sizeof(*out));
+    if (!out) goto done;
+    out->data = efi_allocate_pool(total);
+    if (!out->data) { efi_free_pool(out); out = NULL; goto done; }
+    out->size = total;
+    UINTN offset = 0;
+    for (UINTN i = 0; i < used; i++) {
+        while (offset & 3) ((UINT8 *)out->data)[offset++] = 0;
+        CopyMem((UINT8 *)out->data + offset, parts[i]->data, parts[i]->size);
+        offset += parts[i]->size;
+    }
+done:
+    while (used) free_file_buffer_maybe_wipe(parts[--used], entry->initrd_encrypted || entry->luks);
+    if (copy) efi_free_pool(copy);
+    efi_free_pool(parts);
+    return out;
+}
+
 static int linux_is_pe_image(const UINT8 *data, UINTN size) {
     if (!data || size < 0x40 || data[0] != 'M' || data[1] != 'Z') return 0;
     UINT32 pe_offset = (UINT32)data[0x3C] |
@@ -421,11 +472,8 @@ EFI_STATUS visor_boot(boot_entry_t *entry, EFI_SYSTEM_TABLE *st) {
         if (entry->initrd_path) {
             efi_log(L"linux: loading initrd for stub (LINUX_EFI_INITRD_MEDIA)");
             efi_log(entry->initrd_path);
-            initrd_buf = load_entry_file(entry->initrd_path, entry->uuid,
-                                         entry->hp_volume,
-                                         entry->initrd_encrypted,
-                                         entry->decrypt_password, NULL,
-                                         &entry_vol);
+            int multiple = efi_strchr(entry->initrd_path, '\n') != NULL;
+            initrd_buf = load_entry_initrd(entry, &entry_vol);
             if (initrd_buf && initrd_buf->data && initrd_buf->size) {
                 status = luks_append_keyfile(entry, &initrd_buf);
                 if (EFI_ERROR(status)) {
@@ -439,6 +487,10 @@ EFI_STATUS visor_boot(boot_entry_t *entry, EFI_SYSTEM_TABLE *st) {
                     efi_log(m);
                 } else {
                     efi_log(L"ERROR: initrd LoadFile2 registration FAILED");
+                    if (multiple && !entry->luks) {
+                        status = EFI_LOAD_ERROR;
+                        goto pe_cleanup;
+                    }
                     if (entry->luks) {
                         efi_log(L"ERROR: luks=1 requires initrd LoadFile2 registration");
                         efi_print(L"LUKS initrd setup failed\r\n");
@@ -450,6 +502,11 @@ EFI_STATUS visor_boot(boot_entry_t *entry, EFI_SYSTEM_TABLE *st) {
                 if (entry->initrd_encrypted || entry->luks) {
                     efi_log(L"ERROR: required initrd failed - refusing to boot");
                     status = EFI_SECURITY_VIOLATION;
+                    goto pe_cleanup;
+                }
+                if (multiple) {
+                    efi_log(L"ERROR: failed to load complete initrd list");
+                    status = EFI_LOAD_ERROR;
                     goto pe_cleanup;
                 }
                 efi_log(L"WARN: initrd load failed - continuing without it");

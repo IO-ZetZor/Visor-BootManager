@@ -196,10 +196,7 @@ EFI_STATUS linux_raw_handover(boot_entry_t *entry, EFI_SYSTEM_TABLE *st,
     if (entry->initrd_path) {
         efi_log(L"linux: loading initrd for raw handover");
         efi_log(entry->initrd_path);
-        initrd_buf = load_entry_file(entry->initrd_path, entry->uuid,
-                                     entry->hp_volume,
-                                     entry->initrd_encrypted,
-                                     entry->decrypt_password, NULL, NULL);
+        initrd_buf = load_entry_initrd(entry, NULL);
         if (!initrd_buf) {
             status = (entry->initrd_encrypted || entry->luks)
                 ? EFI_SECURITY_VIOLATION : EFI_NOT_FOUND;

@@ -28,18 +28,19 @@ static CHAR16* bls_path_dup(CHAR16 *p) {
     return o;
 }
 
-static void bls_accum(CHAR16 **dst, CHAR16 *val) {
-    if (!val || !val[0]) return;
-    if (!*dst) { *dst = efi_strdup(val); return; }
+static int bls_accum(CHAR16 **dst, CHAR16 *val, CHAR16 separator) {
+    if (!val || !val[0]) return 1;
+    if (!*dst) { *dst = efi_strdup(val); return *dst != NULL; }
     UINTN la = 0; while ((*dst)[la]) la++;
     UINTN lb = 0; while (val[lb]) lb++;
     CHAR16 *buf = efi_allocate_pool((la + 1 + lb + 1) * sizeof(CHAR16));
-    if (!buf) return;
+    if (!buf) return 0;
     for (UINTN i = 0; i < la; i++) buf[i] = (*dst)[i];
-    buf[la] = ' ';
+    buf[la] = separator;
     for (UINTN i = 0; i <= lb; i++) buf[la + 1 + i] = val[i];
     efi_free_pool(*dst);
     *dst = buf;
+    return 1;
 }
 
 static int bls_arch_ok(CHAR16 *arch) {
@@ -340,6 +341,7 @@ static void bls_scan(EFI_FILE_PROTOCOL *root, EFI_HANDLE volume, CHAR16 *dir,
         bls_rec_t r = {
             NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, -1, 0, -1, volume
         };
+        int complete = 1;
         CHAR16 *start = buf;
         while (*start) {
             CHAR16 *end = start;
@@ -356,8 +358,8 @@ static void bls_scan(EFI_FILE_PROTOCOL *root, EFI_HANDLE volume, CHAR16 *dir,
                 else if ((v = bls_field(line, L"linux")))         { if (!r.kernel)  r.kernel  = efi_strdup(v); }
                 else if ((v = bls_field(line, L"efi")))           { if (!r.efi)     r.efi     = efi_strdup(v); }
                 else if ((v = bls_field(line, L"uki")))            { if (!r.efi)     r.efi     = efi_strdup(v); }
-                else if ((v = bls_field(line, L"initrd")))        { bls_accum(&r.initrd, v); }
-                else if ((v = bls_field(line, L"options")))       { bls_accum(&r.options, v); }
+                else if ((v = bls_field(line, L"initrd")))        { complete = bls_accum(&r.initrd, v, '\n'); }
+                else if ((v = bls_field(line, L"options")))       { complete = bls_accum(&r.options, v, ' '); }
                 else if ((v = bls_field(line, L"machine-id")))    { if (!r.machine) r.machine = efi_strdup(v); }
                 else if ((v = bls_field(line, L"architecture")))  { if (!r.arch)    r.arch    = efi_strdup(v); }
                 else if ((v = bls_field(line, L"sort-key")))      { if (!r.sort_key) r.sort_key = efi_strdup(v); }
@@ -365,13 +367,13 @@ static void bls_scan(EFI_FILE_PROTOCOL *root, EFI_HANDLE volume, CHAR16 *dir,
 
             /* Without a trailing newline the line ends on the buffer's own
              * terminator - stepping past it reads off the allocation. */
-            if (!had_nl) break;
+            if (!complete || !had_nl) break;
             start = end + 1;
         }
         efi_free_pool(buf);
 
         if (!r.kernel && r.efi) { r.kernel = r.efi; r.efi = NULL; }
-        if (r.title && r.kernel && bls_arch_ok(r.arch)) {
+        if (complete && r.title && r.kernel && bls_arch_ok(r.arch)) {
             r.conf = efi_strdup(path);
             bls_tries(name, &r.tries_left, &r.tries_done);
             r.ot_idx = bls_ostree_idx(r.title);
@@ -446,6 +448,7 @@ int bls_detect(config_t *config, int quick) {
             deps[k].tries_done = r->tries_done;
             if (!deps[k].version || !deps[k].kernel ||
                 (r->options && !deps[k].cmdline) ||
+                (r->initrd && !deps[k].initrd) ||
                 (r->conf && !deps[k].bls_path))
                 deps_ok = 0;
         }
