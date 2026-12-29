@@ -1803,6 +1803,11 @@ sign_installed_driver() {
     run_root sbctl sign -s "$dest" || die "signing failed: $dest"
 }
 
+no_pinned_rv64_drivers() {
+    [ "$(uname -m)" = riscv64 ] && [ -z "${EFIFS_URL:-}" ] &&
+        [ "$EFIFS_VERSION" = "$EFIFS_DEFAULT_VERSION" ]
+}
+
 refresh_filesystem_driver() {
     local esp="$1"
     local fstype="$2"
@@ -1842,7 +1847,7 @@ refresh_filesystem_driver() {
     case "$(uname -m)" in
         aarch64) arch=aa64 ;;
         riscv64)
-            if [ -z "${EFIFS_URL:-}" ] && [ "$EFIFS_VERSION" = "$EFIFS_DEFAULT_VERSION" ]; then
+            if no_pinned_rv64_drivers; then
                 die "the default EfiFs release has no pinned RISC-V drivers. Supply one with 'visor install --fs-driver PATH' from a source checkout."
             fi
             arch=riscv64 ;;
@@ -2080,7 +2085,14 @@ cmd_update() {
     esp="$(resolve_esp "$esp" || true)"
     check_install_esp "$esp"
     # install.sh runs from the source checkout, so pass an absolute ESP path.
-    esp="$(cd -- "$esp" && pwd -P)"
+    esp="$(CDPATH= cd -- "$esp" && pwd -P)"
+    # Reject an unsupported explicit request before replacing the loader.
+    case "$fstype" in
+        ''|vfat|msdos) ;;
+        *) if no_pinned_rv64_drivers; then
+               die "the default EfiFs release has no pinned RISC-V drivers. Omit --fs to keep the installed driver."
+           fi ;;
+    esac
     ensure_source_for_update "$repo" "$branch" "$source_dir"
 
     local install_args=(--esp "$esp" --no-boot-entry --no-sign --no-fs-drivers)
@@ -2098,6 +2110,11 @@ cmd_update() {
         refresh_driver=1
     elif [ -d "$esp/EFI/visor/drivers" ] && \
          find "$esp/EFI/visor/drivers" -maxdepth 1 -type f \( -name '*.efi' -o -name '*.EFI' \) | grep -q .; then
+        if no_pinned_rv64_drivers; then
+            warn "No pinned RISC-V drivers available - keeping installed filesystem drivers"
+            say "Visor is up to date"
+            return 0
+        fi
         refresh_driver=1
     fi
 
