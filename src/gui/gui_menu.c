@@ -625,7 +625,8 @@ void gui_draw_menu(gui_state_t *state, int partial) {
                    ? state->screen_height - ci_margin - ci_block_h : name_y;
     INTN  ci_band_lo = (INTN)ci_top - pad - 2;
     INTN  ci_band_hi = (INTN)(ci_top + ci_block_h) + pad + 2;
-    int ci_active = state->center_info || ci_version || ci_snap;
+    int ci_notice = bls_rollback_active(ci_e) || bls_exhausted(ci_e);
+    int ci_active = state->center_info || ci_notice || ci_version || ci_snap;
 
     INTN sel_top  = (INTN)icon_cy - (INTN)sel_ei / 2;
     INTN ecard_top = sel_top - pad;
@@ -717,7 +718,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
 
         draw_chevrons(state, page, per_page, start_x, total_w, isp, max_ei, icon_cy, fin);
 
-        if (state->center_info && state->entry_count > 0)
+        if ((state->center_info || ci_notice) && state->entry_count > 0)
             draw_center_info(state, entry_at(state, state->selected),
                              ci_top, name_px, 255);
 
@@ -900,7 +901,7 @@ void gui_draw_menu(gui_state_t *state, int partial) {
             draw_snap_info(state, se, name_px, vm, xp, snap_avail_top);
         } else if (ci_version && se && se->deploy_count > 0) {
             draw_version_info(state, se, ci_top, name_px, vm);
-        } else if (state->center_info) {
+        } else if (state->center_info || ci_notice) {
             draw_center_info(state, se, ci_top, name_px, 255);
         }
     }

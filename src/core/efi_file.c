@@ -464,28 +464,37 @@ int efi_write_file(EFI_FILE_PROTOCOL *root, CHAR16 *path,
 int efi_rename_file_root(EFI_FILE_PROTOCOL *root, CHAR16 *oldp, CHAR16 *newp) {
     if (!root || !oldp || !newp) return 0;
     if (efi_strcmp(oldp, newp) == 0) return 1;
+    /* A counter update must not truncate a different deployment or leave a
+     * half-written second entry. Only use the filesystem's own rename. */
     EFI_FILE_PROTOCOL *fh = NULL;
+    EFI_STATUS s = root->Open(root, &fh, newp, EFI_FILE_MODE_READ, 0);
+    if (s != EFI_NOT_FOUND) {
+        if (!EFI_ERROR(s) && fh) fh->Close(fh);
+        return 0;
+    }
+    fh = NULL;
+    s = root->Open(root, &fh, oldp, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+    if (EFI_ERROR(s) || !fh) return 0;
     int ok = 0;
-    if (!EFI_ERROR(root->Open(root, &fh, oldp,
-                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && fh) {
-        UINT64 sz = efi_file_size(fh);
-        if (sz > 0 && sz < 1024 * 1024) {
-            UINT8 *buf = efi_allocate_pool((UINTN)sz);
-            if (buf) {
-                UINTN rd = (UINTN)sz;
-                if (!EFI_ERROR(fh->Read(fh, &rd, buf)) && rd == (UINTN)sz &&
-                    efi_write_file(root, newp, buf, rd)) {
-                    /* Never remove the old record until the bound volume's
-                     * replacement is complete and flushed. Delete closes fh. */
-                    EFI_STATUS ds = fh->Delete(fh);
-                    fh = NULL;
-                    ok = !EFI_ERROR(ds);
-                }
-                efi_free_pool(buf);
+    UINTN name_bytes = (efi_strlen16(newp) + 1) * sizeof(CHAR16);
+    UINTN size = SIZE_OF_EFI_FILE_INFO + name_bytes;
+    UINTN capacity = SIZE_OF_EFI_FILE_INFO + (efi_strlen16(oldp) + 1) * sizeof(CHAR16);
+    if (capacity < size) capacity = size;
+    EFI_FILE_INFO *info = efi_allocate_pool(capacity);
+    if (info) {
+        s = fh->GetInfo(fh, &gEfiFileInfoGuid, &capacity, info);
+        if (s == EFI_SUCCESS && capacity >= SIZE_OF_EFI_FILE_INFO &&
+            !(info->Attribute & EFI_FILE_DIRECTORY)) {
+            info->Size = size;
+            CopyMem(info->FileName, newp, name_bytes);
+            ok = fh->SetInfo(fh, &gEfiFileInfoGuid, size, info) == EFI_SUCCESS;
+            if (ok && EFI_ERROR(fh->Flush(fh))) {
+                efi_log(L"WARN: renamed file but could not flush it");
             }
         }
-        if (fh) fh->Close(fh);
+        efi_free_pool(info);
     }
+    fh->Close(fh);
     return ok;
 }
 

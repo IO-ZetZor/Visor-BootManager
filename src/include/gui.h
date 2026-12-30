@@ -109,6 +109,7 @@ typedef struct deployment {
     int     role;
     int     tries_left;
     int     tries_done;
+    int     counted_this_boot;
 } deployment_t;
 
 typedef struct snapshot {

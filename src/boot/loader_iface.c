@@ -35,32 +35,6 @@ void loader_mark_menu(void) {
         efi_set_loader_var_usec(L"LoaderTimeMenuUSec", loader_now_usec());
 }
 
-static CHAR16* id_from_bls_path(CHAR16 *path) {
-    if (!path || !path[0]) return NULL;
-    UINTN n = efi_strlen16(path);
-
-    UINTN start = 0;
-    for (UINTN i = 0; i < n; i++)
-        if (path[i] == L'\\' || path[i] == L'/') start = i + 1;
-
-    UINTN end = n;
-    if (end >= start + 5) {
-        CHAR16 *e = path + end - 5;
-        if ((e[0] == L'.') &&
-            (e[1] == L'c' || e[1] == L'C') && (e[2] == L'o' || e[2] == L'O') &&
-            (e[3] == L'n' || e[3] == L'N') && (e[4] == L'f' || e[4] == L'F'))
-            end -= 5;
-    }
-    if (end <= start) return NULL;
-
-    UINTN len = end - start;
-    CHAR16 *out = efi_allocate_pool((len + 1) * sizeof(CHAR16));
-    if (!out) return NULL;
-    for (UINTN i = 0; i < len; i++) out[i] = path[start + i];
-    out[len] = 0;
-    return out;
-}
-
 static CHAR16* id_from_name(CHAR16 *name) {
     if (!name || !name[0]) return NULL;
     UINTN n = efi_strlen16(name);
@@ -90,8 +64,9 @@ CHAR16* loader_entry_id(boot_entry_t *entry) {
 
     if (entry->deployments && entry->deploy_count) {
         UINTN sel = entry->deploy_sel < entry->deploy_count ? entry->deploy_sel : 0;
-        CHAR16 *id = id_from_bls_path(entry->deployments[sel].bls_path);
-        if (id) return id;
+        CHAR16 id[MAX_PATH];
+        bls_filename_id(entry->deployments[sel].bls_path, id);
+        if (id[0]) return efi_strdup(id);
     }
 
     CHAR16 *id = id_from_name(entry->name);
@@ -104,6 +79,17 @@ CHAR16* loader_entry_id(boot_entry_t *entry) {
 
 static boot_entry_t* entry_by_id(boot_entry_t *entries, CHAR16 *want, UINTN *idx_out) {
     UINTN i = 0;
+    /* Older Visor IDs included the counter but omitted .conf. A saved ID
+     * for a failed trial still selects its group, never the exhausted kernel. */
+    CHAR16 legacy[MAX_PATH] = {0};
+    if (efi_strlen16(want) < MAX_PATH - 5 && efi_strchr(want, '+') &&
+        !efi_strchr(want, '/') && !efi_strchr(want, '\\')) {
+        CHAR16 name[MAX_PATH];
+        SPrint(name, sizeof(name), L"%s.conf", want);
+        bls_filename_id(name, legacy);
+    }
+    boot_entry_t *group = NULL;
+    UINTN group_idx = 0;
     for (boot_entry_t *e = entries; e; e = e->next, i++) {
         CHAR16 *id = loader_entry_id(e);
         if (!id) continue;
@@ -113,8 +99,19 @@ static boot_entry_t* entry_by_id(boot_entry_t *entries, CHAR16 *want, UINTN *idx
             if (idx_out) *idx_out = i;
             return e;
         }
+        for (UINTN k = 0; !group && k < e->deploy_count; k++) {
+            deployment_t *d = &e->deployments[k];
+            if (k != e->deploy_sel && d->tries_left != 0) continue;
+            CHAR16 stem[MAX_PATH];
+            bls_filename_id(d->bls_path, stem);
+            if (stem[0] && (!efi_strcmp(stem, want) || !efi_strcmp(stem, legacy))) {
+                group = e;
+                group_idx = i;
+            }
+        }
     }
-    return NULL;
+    if (group && idx_out) *idx_out = group_idx;
+    return group;
 }
 
 static UINT64 loader_feature_bits(config_t *config) {
@@ -122,12 +119,12 @@ static UINT64 loader_feature_bits(config_t *config) {
              | LOADER_FEATURE_CONFIG_TIMEOUT_ONESHOT
              | LOADER_FEATURE_ENTRY_DEFAULT
              | LOADER_FEATURE_ENTRY_ONESHOT
-             | LOADER_FEATURE_BOOT_COUNTING
              | LOADER_FEATURE_XBOOTLDR
              | LOADER_FEATURE_LOAD_DRIVER
              | LOADER_FEATURE_MENU_DISABLED;
 
     (void)config;
+    if (VISOR_HAS_BLS) f |= LOADER_FEATURE_BOOT_COUNTING;
     if (tpm_present()) f |= LOADER_FEATURE_TPM2_ACTIVE_PCR_BANKS;
     return f;
 }
@@ -285,8 +282,15 @@ UINTN loader_apply_overrides(config_t *config, boot_entry_t *entries,
     return pick;
 }
 
-void loader_mark_selected(boot_entry_t *entry) {
+void loader_mark_selected(boot_entry_t *entry, int original_deployment) {
     if (!entry) return;
+    /* A previous StartImage may have returned to recovery, or another
+     * loader may have chainloaded Visor with its own counter still set. */
+    if (efi_loader_var_exists(L"LoaderBootCountPath"))
+        efi_unset_loader_var(L"LoaderBootCountPath", 0);
+    CHAR16 *path = original_deployment ? bls_prepare_boot(entry) : NULL;
+    if (path && EFI_ERROR(efi_set_loader_var(L"LoaderBootCountPath", path, 0)))
+        efi_log(L"WARN: cannot publish LoaderBootCountPath for boot success reporting");
     CHAR16 *id = loader_entry_id(entry);
     if (id) {
         efi_set_loader_var(L"LoaderEntrySelected", id, 0);

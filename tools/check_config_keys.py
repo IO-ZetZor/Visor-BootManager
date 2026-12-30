@@ -47,7 +47,7 @@ def parser_keys():
     glob = set(re.findall(r'efi_strcmp\(key, L"([a-z0-9_]+)"\)', glob_body))
 
     entry_body = slice_between(entry_src, CONFIG_ENTRY_C,
-                               "EFI_STATUS parse_entry", "\nvoid bls_decrement")
+                               "EFI_STATUS parse_entry", "\nUINTN bls_default_deployment")
     entry = set(re.findall(r'efi_strcmp\(key, L"([a-z0-9_]+)"\)', entry_body))
 
     return glob, entry

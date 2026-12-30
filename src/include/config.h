@@ -179,7 +179,12 @@ int config_hotplug_poll(config_t *config, UINTN *first_new);
 
 void config_free(config_t *config);
 
-void bls_decrement(boot_entry_t *e);
+CHAR16 *bls_prepare_boot(boot_entry_t *e);
+void bls_filename_id(CHAR16 *path, CHAR16 out[MAX_PATH]);
+void bls_apply_deployment(boot_entry_t *e);
+int bls_rollback_active(const boot_entry_t *e);
+int bls_exhausted(const boot_entry_t *e);
+void bls_status(const boot_entry_t *e, CHAR16 *out, UINTN bytes);
 void bls_restore_deployment(config_t *config, UINTN loader_pick);
 void bls_remember_deployment(boot_entry_t *entry, visor_state_storage_t storage);
 

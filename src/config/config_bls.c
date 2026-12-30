@@ -160,7 +160,7 @@ static UINTN bls_entry_stem_length(CHAR16 *name) {
     return stem < len ? stem : len - 5;
 }
 
-static void bls_filename_id(CHAR16 *path, CHAR16 out[MAX_PATH]) {
+void bls_filename_id(CHAR16 *path, CHAR16 out[MAX_PATH]) {
     CHAR16 *name = path ? path : L"";
     for (CHAR16 *p = name; *p; p++)
         if (*p == '/' || *p == '\\') name = p + 1;
@@ -337,10 +337,11 @@ static void bls_scan(EFI_FILE_PROTOCOL *root, EFI_HANDLE volume, CHAR16 *dir,
                      bls_rec_t *recs, int *nrec) {
     EFI_FILE_PROTOCOL *d = efi_open_dir(root, dir);
     if (!d) return;
-    CHAR16 name[160];
+    CHAR16 name[MAX_PATH];
     int is_dir;
-    while (*nrec < MAX_BLS && efi_read_dirent(d, name, 160, &is_dir)) {
+    while (*nrec < MAX_BLS && efi_read_dirent(d, name, MAX_PATH, &is_dir)) {
         if (is_dir || !ends_with_ci(name, L".conf")) continue;
+        if (efi_strlen16(dir) + 1 + efi_strlen16(name) >= MAX_PATH) continue;
         CHAR16 path[MAX_PATH];
         SPrint(path, sizeof(path), L"%s\\%s", dir, name);
         CHAR16 *buf = read_text_from_root(root, path);
@@ -454,6 +455,7 @@ int bls_detect(config_t *config, int quick) {
             deps[k].role       = (k == 0) ? DEPLOY_CURRENT : (k == 1 ? DEPLOY_ROLLBACK : DEPLOY_OLDER);
             deps[k].tries_left = r->tries_left;
             deps[k].tries_done = r->tries_done;
+            deps[k].counted_this_boot = 0;
             if (!deps[k].version || !deps[k].kernel ||
                 (r->initrd && !deps[k].initrd) ||
                 (r->conf && !deps[k].bls_path))

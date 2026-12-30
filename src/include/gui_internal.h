@@ -3,6 +3,7 @@
 #define GUI_INTERNAL_H
 
 #include "gui.h"
+#include "config.h"
 #include "font.h"
 #include "efi_helpers.h"
 #include "arch.h"
@@ -279,7 +280,6 @@ void gui_entries_removed(gui_state_t *state, boot_entry_t *head,
 UINTN center_info_block_h(gui_state_t *state, UINTN name_px);
 void draw_center_info(gui_state_t *state, boot_entry_t *e,
                              UINTN top_y, UINTN name_px, INTN master);
-void apply_deploy(boot_entry_t *e);
 int v_cycle_next(gui_state_t *state);
 void v_log_press(gui_state_t *state, boot_entry_t *entry);
 void v_cycle_engage(gui_state_t *state, int what);

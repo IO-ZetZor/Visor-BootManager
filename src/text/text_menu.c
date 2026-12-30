@@ -1,5 +1,6 @@
 /* text_menu.c - text-mode menu: the no-GOP fallback, always built */
 #include "text_menu_internal.h"
+#include "config.h"
 
 static const CHAR16 *PWR_LABEL[3] = { L"Shutdown", L"Reboot", L"Firmware" };
 
@@ -35,7 +36,8 @@ void left_line(UINTN row, UINTN cols, UINTN attr, const CHAR16 *text) {
 }
 
 static void entry_line(boot_entry_t *e, UINTN i, CHAR16 *out, UINTN out_bytes) {
-    const CHAR16 *suffix = (e->type == 1) ? L"  (Windows)" : L"";
+    const CHAR16 *suffix = e->deploy_count > 1 ? L"  [V: versions]" :
+                           (e->type == 1) ? L"  (Windows)" : L"";
     if (i < 9)
         SPrint(out, out_bytes, L"%d.  %s%s", (int)(i + 1), e->name, suffix);
     else
@@ -133,7 +135,10 @@ static UINTN tm_draw(gui_state_t *state, UINTN cols, UINTN rows, UINTN cursor,
     if (details) {
         CHAR16 path[200] = {0};
         boot_entry_t *current = cursor < n ? entry_at(state, cursor) : NULL;
-        if (current && current->kernel_path) {
+        if (current && current->deploy_sel < current->deploy_count &&
+            (current->deploy_count > 1 || current->deployments[current->deploy_sel].tries_left >= 0)) {
+            bls_status(current, path, sizeof(path));
+        } else if (current && current->kernel_path) {
             UINTN pl = StrLen(current->kernel_path);
             UINTN maxp = (cols > 8) ? cols - 8 : pl;
             if (pl <= maxp) {
@@ -260,14 +265,11 @@ boot_entry_t* text_menu_run(gui_state_t *state) {
 
         if (uc == 'V') {
             boot_entry_t *e = entry_at(state, cursor);
-            CHAR16 line[160];
-            SPrint(line, sizeof(line),
-                   L"input: V pressed in text menu selected=%d deployments=%d snapshots=%d",
-                   (int)cursor, e ? (int)e->deploy_count : 0,
-                   e ? (int)e->snap_count : 0);
-            efi_log(line);
-            if (e && e->name) efi_log(e->name);
-            efi_log(L"input: V panels are unavailable in the text menu");
+            if (e && e->deploy_count > 1) {
+                e->deploy_sel = (e->deploy_sel + 1) % e->deploy_count;
+                bls_apply_deployment(e);
+                need_redraw = 1;
+            }
         }
         else if (uc == 'S') { state->action = VISOR_ACTION_SHUTDOWN; state->running = 0; }
         else if (uc == 'R') { state->action = VISOR_ACTION_REBOOT; state->running = 0; }

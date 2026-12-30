@@ -103,13 +103,13 @@ CHAR16* efi_get_loader_var(CHAR16 *name) {
     return buf;
 }
 
-void efi_set_loader_var(CHAR16 *name, CHAR16 *val, int persist) {
-    if (!val) return;
+EFI_STATUS efi_set_loader_var(CHAR16 *name, CHAR16 *val, int persist) {
+    if (!val) return EFI_INVALID_PARAMETER;
     UINTN len = 0;
     while (val[len]) len++;
-    RT->SetVariable(name, &loader_var_guid,
-                    persist ? LOADER_VAR_PERSIST : LOADER_VAR_VOLATILE,
-                    (len + 1) * sizeof(CHAR16), val);
+    return RT->SetVariable(name, &loader_var_guid,
+                           persist ? LOADER_VAR_PERSIST : LOADER_VAR_VOLATILE,
+                           (len + 1) * sizeof(CHAR16), val);
 }
 
 void efi_set_loader_var_raw(CHAR16 *name, void *data, UINTN size, int persist) {

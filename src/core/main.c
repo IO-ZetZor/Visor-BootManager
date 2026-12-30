@@ -709,7 +709,6 @@ static CHAR16* text_prompt_password(CHAR16 *label) {
     int retry_selected = 0;
     int intro_seen = 0;
     int intro_boot = 0;
-    boot_entry_t *bls_decremented = NULL;
     CHAR16 *saved_cmdline = NULL;
     CHAR16 *saved_kernel_path = NULL;
     CHAR16 *saved_initrd_path = NULL;
@@ -727,6 +726,14 @@ static CHAR16* text_prompt_password(CHAR16 *label) {
     EFI_STATUS cleanup_status = EFI_SUCCESS;
     int splash_shown = 0;
     int splash_covered = 0;
+
+    if (bls_exhausted(main_entry_at(&gui, gui.selected))) {
+        efi_log(L"bls: all deployments exhausted - waiting for a manual choice");
+        force_menu = 1;
+        if (keep_firmware_screen)
+            main_gui_ensure(&gui, &config, loader_pick, &text_mode, &gui_started,
+                            &keep_firmware_screen);
+    }
 
     /* The still splash goes up before the menu, the countdown and any
      * autoboot decision, so an enabled fast boot never shows the firmware's
@@ -1152,14 +1159,15 @@ boot_selected:
     efi_log(selected->name);
     efi_log(L"main: final boot handoff sequence started");
 
-    if (config.remember_last_deployment && !autobooted && !retry_selected &&
-        !cmdline_overridden && !kernel_overridden && !initrd_overridden &&
-        !uuid_overridden && !hp_overridden)
+    int original_deployment = !cmdline_overridden && !kernel_overridden &&
+                              !initrd_overridden && !uuid_overridden && !hp_overridden;
+    if (config.remember_last_deployment && !autobooted && !retry_selected && original_deployment)
         bls_remember_deployment(selected, config.state_storage);
 
-    if (bls_decremented != selected) {
-        bls_decrement(selected);
-        bls_decremented = selected;
+    if (original_deployment && bls_rollback_active(selected)) {
+        CHAR16 notice[200];
+        bls_status(selected, notice, sizeof(notice));
+        efi_log(notice);
     }
 
     if (config.remember_last &&
@@ -1167,7 +1175,7 @@ boot_selected:
         efi_log(L"WARN: could not save the last boot entry");
 
     if (config.loader_vars)
-        loader_mark_selected(selected);
+        loader_mark_selected(selected, original_deployment);
 
     if (!splash_shown && !keep_firmware_screen) {
         efi_print(L"Booting: ");

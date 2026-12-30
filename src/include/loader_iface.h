@@ -28,7 +28,7 @@ CHAR16* loader_entry_id(boot_entry_t *entry);
 UINTN loader_apply_overrides(config_t *config, boot_entry_t *entries,
                              UINTN entry_count, INTN *timeout_io);
 
-void loader_mark_selected(boot_entry_t *entry);
+void loader_mark_selected(boot_entry_t *entry, int original_deployment);
 
 void loader_mark_menu(void);
 

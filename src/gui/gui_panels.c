@@ -227,7 +227,11 @@ void draw_center_info(gui_state_t *state, boot_entry_t *e,
     CHAR16 tbuf[208];
     tbuf[0] = 0;
     UINTN off = 0;
-    while (1) {
+    if (bls_rollback_active(e) || bls_exhausted(e)) {
+        bls_status(e, tbuf, sizeof(tbuf));
+        chop_to_width(tbuf, path_px, maxw);
+        dim = (color_t){ 0xE0, 0xAF, 0x68 };
+    } else while (1) {
         UINTN k = 0;
         if (off > 0) { tbuf[k++] = '.'; tbuf[k++] = '.'; tbuf[k++] = '.'; }
         for (UINTN i = off; i < plen && k < 207; i++) tbuf[k++] = path[i];
@@ -252,15 +256,6 @@ void draw_center_info(gui_state_t *state, boot_entry_t *e,
                            name_col, name_px, master, maxw);
     if (tbuf[0])
         draw_text_px_a(state, tbuf, cx - (INTN)pw / 2, (INTN)path_y, dim, path_px, master);
-}
-
-void apply_deploy(boot_entry_t *e) {
-    if (!e || e->deploy_count == 0) return;
-    UINTN s = e->deploy_sel;
-    if (s >= e->deploy_count) { s = 0; e->deploy_sel = 0; }
-    e->kernel_path = e->deployments[s].kernel;
-    e->initrd_path = e->deployments[s].initrd;
-    e->cmdline     = e->deployments[s].cmdline;
 }
 
 int v_cycle_next(gui_state_t *state) {
@@ -307,7 +302,7 @@ void v_cycle_engage(gui_state_t *state, int what) {
     if (what == cur) return;
     int anim = gui_animation_on(state);
 
-    if (what == 1 && se) { se->deploy_sel = se->deploy_default; apply_deploy(se); }
+    if (what == 1 && se) { se->deploy_sel = se->deploy_default; bls_apply_deployment(se); }
     if (what == 2 && se) { se->snap_sel = 0; state->snap_scroll = 0; }
 
     if (!anim) {
@@ -347,14 +342,14 @@ void move_alternate(gui_state_t *state, int step) {
     if (step < 0 && *selection > 0) (*selection)--;
     else if (step > 0 && *selection + 1 < count) (*selection)++;
     else return;
-    if (!snap) apply_deploy(e);
+    if (!snap) bls_apply_deployment(e);
 }
 
 void close_alternate(gui_state_t *state) {
     boot_entry_t *e = entry_at(state, state->selected);
     if (state->version_mode && e) {
         e->deploy_sel = e->deploy_default;
-        apply_deploy(e);
+        bls_apply_deployment(e);
     }
     if (state->center_info || !gui_animation_on(state)) {
         state->version_mode = state->snap_mode = 0;
@@ -434,9 +429,13 @@ void draw_version_info(gui_state_t *state, boot_entry_t *e,
     else if (d->role == DEPLOY_PINNED) line_col = (color_t){ 0x7A, 0xA2, 0xF7 };
 
     CHAR16 line[176];
-    SPrint(line, sizeof(line), L"<  %s   %s   %d/%d  >",
-           d->version ? d->version : L"?", deploy_role_str(d->role),
-           (int)(sel + 1), (int)e->deploy_count);
+    if (d->tries_left >= 0) {
+        bls_status(e, line, sizeof(line));
+    } else {
+        SPrint(line, sizeof(line), L"<  %s   %s   %d/%d  >",
+               d->version ? d->version : L"?", deploy_role_str(d->role),
+               (int)(sel + 1), (int)e->deploy_count);
+    }
 
     UINTN name_y = top_y;
     UINTN line_y = top_y + name_px + 6;

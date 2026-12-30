@@ -217,39 +217,70 @@ UINTN bls_default_deployment(const deployment_t *deps, UINTN count) {
     for (UINTN i = 0; i < count; i++)
         if (deps[i].tries_left != 0) return i;
 
-    /* Keep the existing rollback choice when every deployment is exhausted. */
+    /* Highlight the previous version for manual recovery. Never auto-boot it. */
     return count > 1 ? 1 : 0;
 }
 
-void bls_decrement(boot_entry_t *e) {
-    if (!e || e->deploy_count == 0) return;
-    UINTN s = e->deploy_sel; if (s >= e->deploy_count) s = 0;
-    deployment_t *d = &e->deployments[s];
-    if (d->tries_left <= 0 || !d->bls_path) return;
-    if (!e->hp_volume || d->tries_done >= 0x7fffffff) {
-        efi_log(L"WARN: cannot update unbound or invalid BLS boot-counter");
-        return;
+void bls_apply_deployment(boot_entry_t *e) {
+    if (!e || e->deploy_sel >= e->deploy_count) return;
+    deployment_t *d = &e->deployments[e->deploy_sel];
+    e->kernel_path = d->kernel;
+    e->initrd_path = d->initrd;
+    e->cmdline = d->cmdline;
+}
+
+int bls_exhausted(const boot_entry_t *e) {
+    if (!e || !e->deploy_count) return 0;
+    for (UINTN i = 0; i < e->deploy_count; i++)
+        if (e->deployments[i].tries_left != 0) return 0;
+    return 1;
+}
+
+int bls_rollback_active(const boot_entry_t *e) {
+    return e && e->deploy_sel < e->deploy_count && e->deploy_sel > 0 &&
+           e->deployments[0].tries_left == 0 && e->deployments[e->deploy_sel].tries_left != 0;
+}
+
+void bls_status(const boot_entry_t *e, CHAR16 *out, UINTN bytes) {
+    if (!e || e->deploy_sel >= e->deploy_count) return;
+    const deployment_t *d = &e->deployments[e->deploy_sel];
+    CHAR16 *version = d->version && efi_strcmp(d->version, L"unknown") ? d->version : d->kernel;
+    if (d->tries_left == 0)
+        SPrint(out, bytes, L"%s - retry %s", bls_exhausted(e) ? L"All attempts exhausted" : L"No tries left", version);
+    else if (bls_rollback_active(e))
+        SPrint(out, bytes, L"Rollback to %s - newer entry exhausted", version);
+    else if (d->tries_left > 0)
+        SPrint(out, bytes, L"Trial: %s - %d %s left", version, d->tries_left, d->tries_left == 1 ? L"try" : L"tries");
+    else
+        SPrint(out, bytes, L"%s", version);
+}
+
+/* Return the exact, volume-relative filename for systemd-bless-boot. A
+ * recovery retry of the same deployment must not burn another attempt. */
+CHAR16 *bls_prepare_boot(boot_entry_t *e) {
+    if (!e || e->deploy_sel >= e->deploy_count) return NULL;
+    deployment_t *d = &e->deployments[e->deploy_sel];
+    if (d->tries_left < 0 || !d->bls_path || !e->hp_volume) return NULL;
+    if (d->counted_this_boot || !d->tries_left) return d->bls_path;
+    if (d->tries_done >= 0x7fffffff) {
+        efi_log(L"WARN: BLS boot-counter overflow");
+        return NULL;
     }
 
-    UINTN n = 0; while (d->bls_path[n]) n++;
-    INTN plus = -1;
-    for (UINTN i = 0; i < n; i++) if (d->bls_path[i] == '+') plus = (INTN)i;
-    if (plus < 0) return;
-
-    if ((UINTN)plus + 32 >= MAX_PATH) {
+    UINTN stem = efi_strlen16(d->bls_path);
+    while (stem && d->bls_path[stem - 1] != '+') stem--;
+    if (!stem) return NULL;
+    CHAR16 suffix[32];
+    SPrint(suffix, sizeof(suffix), L"%d-%d.conf", d->tries_left - 1, d->tries_done + 1);
+    UINTN len = efi_strlen16(suffix);
+    if (stem + len >= MAX_PATH) {
         efi_log(L"WARN: bls path too long to update boot-counter");
-        return;
+        return NULL;
     }
-    CHAR16 base[MAX_PATH];
-    UINTN k = 0;
-    for (INTN i = 0; i < plus && k < MAX_PATH - 1; i++) base[k++] = d->bls_path[i];
-    base[k] = 0;
-
-    CHAR16 newp[MAX_PATH];
-    SPrint(newp, sizeof(newp), L"%s+%d-%d.conf", base, d->tries_left - 1, d->tries_done + 1);
-
-    CHAR16 *np = efi_strdup(newp);
-    if (!np) return;
+    CHAR16 *np = efi_allocate_pool((stem + len + 1) * sizeof(CHAR16));
+    if (!np) return NULL;
+    CopyMem(np, d->bls_path, stem * sizeof(CHAR16));
+    CopyMem(np + stem, suffix, (len + 1) * sizeof(CHAR16));
     /* All deployments in a BLS group belong to e->hp_volume. Do not fall
      * back to a same-named record on another ESP if this one is unavailable. */
     if (efi_rename_file_on_handle(e->hp_volume, d->bls_path, np)) {
@@ -257,10 +288,13 @@ void bls_decrement(boot_entry_t *e) {
         d->bls_path = np;
         d->tries_left--;
         d->tries_done++;
+        d->counted_this_boot = 1;
         efi_log(L"bls: decremented boot-counter for selected deployment");
+        return d->bls_path;
     } else {
         efi_free_pool(np);
         efi_log(L"WARN: could not update boot-counter (read-only /boot?)");
+        return NULL;
     }
 }
 

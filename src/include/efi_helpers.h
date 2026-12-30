@@ -137,7 +137,7 @@ EFI_STATUS efi_set_var_u32(CHAR16 *name, UINT32 val);
 void efi_unset_var(CHAR16 *name);
 
 CHAR16* efi_get_loader_var(CHAR16 *name);
-void efi_set_loader_var(CHAR16 *name, CHAR16 *val, int persist);
+EFI_STATUS efi_set_loader_var(CHAR16 *name, CHAR16 *val, int persist);
 void efi_set_loader_var_raw(CHAR16 *name, void *data, UINTN size, int persist);
 void efi_unset_loader_var(CHAR16 *name, int persist);
 int  efi_loader_var_exists(CHAR16 *name);

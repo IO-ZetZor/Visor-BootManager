@@ -19,6 +19,6 @@ void loader_mark_init(void) { }
 
 void loader_mark_menu(void) { }
 
-void loader_mark_selected(boot_entry_t *entry) {
-    (void)entry;
+void loader_mark_selected(boot_entry_t *entry, int original_deployment) {
+    (void)entry; (void)original_deployment;
 }

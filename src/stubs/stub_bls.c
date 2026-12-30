@@ -2,6 +2,11 @@
 
 #include "config_internal.h"
 
+void bls_filename_id(CHAR16 *path, CHAR16 out[MAX_PATH]) {
+    (void)path;
+    out[0] = 0;
+}
+
 int bls_detect(config_t *config, int quick) {
     (void)config; (void)quick;
     return 0;
